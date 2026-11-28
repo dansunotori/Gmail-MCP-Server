@@ -24,13 +24,10 @@ This document is self-contained and the output contracts below are the requireme
   each file under `messages/`, so a hard link to one is refused too.
 - `--auth` signs in (the server's OAuth flow) and exits; `--help`/`-h` shows help with one example
   per flag.
-- The help of `gmail-search`, `gmail-get-message`, `gmail-download-attachment`,
-  `gmail-get-attachment-text`, `gmail-batch-fetch-window` and `gmail-create-draft` names every
-  field of the JSON a run prints in a `Result fields:` section, after the examples and notes and
-  before the output and exit-code lines. `gmail-batch-fetch-window`'s help also has a
-  `Result fields of <file>:` section for each file it writes (`messages/NNN.json`, `manifest.json`,
-  `messages/.batch-fetch-window`, `window-metadata.json`), and each of these commands ends with a
-  `Result fields of --auth:` section for the JSON `--auth` prints. Each field is one line, `  name (type): meaning`, at a two-space indent:
+- A command whose section below names help sections has them in its `--help`, after the examples
+  and notes and before the output and exit-code lines: a `Result fields:` section naming every
+  field of the JSON a run prints, a `Result fields of <file>:` section for each file its section
+  names one for, and a `Result fields of --auth:` section for the JSON `--auth` prints. Each field is one line, `  name (type): meaning`, at a two-space indent:
   - `name[].field` names a field of an array's items, and `name.field` a field of an object;
   - the type is JSON kinds joined by ` or `, with `array of <kind>` for an array;
   - the meaning starts by saying when the field is present (`Always:`, or the condition) and says
@@ -90,6 +87,8 @@ already point into this checkout and reports any other entry of the same name. N
 
 ### gmail-search
 
+Help sections: `Result fields:` and `Result fields of --auth:`.
+
 ```
 gmail-search '<gmail query>' [--max-results N] [-o <file>]
 ```
@@ -112,6 +111,8 @@ them:
 header); a missing header is `""`. A query that starts with `-` goes after `--`.
 
 ### gmail-get-message
+
+Help sections: `Result fields:` and `Result fields of --auth:`.
 
 ```
 gmail-get-message <message_id> [--format text|markdown] [-o <file>]
@@ -176,6 +177,8 @@ and `script` removed), or the plain text when the message has no HTML part.
 
 ### gmail-download-attachment
 
+Help sections: `Result fields:` and `Result fields of --auth:`.
+
 ```
 gmail-download-attachment <message_id> <attachment_id> --save-path <dir> [--filename <name>] [-o <file>]
 ```
@@ -193,6 +196,8 @@ server reports it as an error result or as text.
 
 ### gmail-get-attachment-text
 
+Help sections: `Result fields:` and `Result fields of --auth:`.
+
 ```
 gmail-get-attachment-text <message_id> <attachment_id> [--offset <bytes>] [-o <file>]
 ```
@@ -206,6 +211,8 @@ attachment that is protected, encrypted, corrupt or unsupported exits 6. `README
 formats, the spreadsheet layout and the paging rules.
 
 ### gmail-create-draft
+
+Help sections: `Result fields:` and `Result fields of --auth:`.
 
 ```
 gmail-create-draft --to <addresses> --subject <text> (--body <text> | --body-file <file>) [options] [-o <file>]
@@ -337,6 +344,10 @@ Exposes `get_filter` and prints `{id, criteria, action}`; an unknown ID exits 5 
 
 ### gmail-batch-fetch-window
 
+Help sections: `Result fields:`, `Result fields of messages/NNN.json:`, `Result fields of manifest.json:`,
+`Result fields of messages/.batch-fetch-window:`, `Result fields of window-metadata.json:` and
+`Result fields of --auth:`.
+
 ```
 gmail-batch-fetch-window --watermark <ISO 8601 with zone> [--until <ISO 8601 with zone>] --output-dir <absolute dir> [--no-cross-check] [--max-messages N] [-o <file>]
 ```
@@ -404,6 +415,19 @@ Never print tokens or full request headers to stderr.
   does not name, a field a section names that no run gives, a kind the field's type does not allow,
   a kind the type names that no run gives, and a field whose meaning starts `Always` missing from
   an object that holds its siblings.
+- `src/cli/result-field-docs.test.ts`: each optional message field a command emits is named in
+  its help, its MCP tool's description, its README row and its section here; and each command's
+  README row and section here name, each as a code span, exactly the `Result fields` headings its
+  help prints, none for a command without them or a name that is no command, every row and section
+  of a command checked. The documents are parsed as CommonMark with GFM tables; raw HTML, comments
+  included, is dropped and each table row is cut to its header's cell count. A row is a body row of
+  a table headed `Command | MCP tool | Prints` whose first cell opens with a code span naming the
+  command; a section runs from a top-level `###` heading of one word to the next heading of level
+  three or above; a heading is named by a code span whose content is the heading, outside code
+  blocks. The optional fields are checked in each row and section of a command on its own, code
+  blocks in the section included. The cases run on small documents the test holds; the real
+  documents are checked as they are against the real help, and empty documents against it give a
+  gap for every heading and field it names.
 - `src/cli/tool-cli-parity.test.ts`: every input of a command's MCP tool has a flag or positional
   (the field in kebab case, `--<field>-file`, the singular for a list, `--no-<field>` for a
   boolean, or one the command's spec maps in `fields`), unless the spec lists it in `inputOnly`

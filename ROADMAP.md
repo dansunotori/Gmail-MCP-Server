@@ -37,28 +37,3 @@ A session that loses a peer's request (an editor restart drops the conversation)
 ## 43. One body-part predicate in message-body.ts shared by walk and alternativesOf
 
 `walk` and `alternativesOf` in `src/message-body.ts` each decide on their own which parts are body text (a `text/plain` or `text/html` part with no filename) and how an inline one is decoded, and `alternativesOf` falls back to `''` for a deferred part it finds in neither outcome map. If the two rules drift, an `alternatives` item can read `''` with no `error` where `body` and `htmlBody` read the part differently. Move the rule into one exported `isBodyPart(part)` used by both, and have `alternativesOf` read a part's text from the decoded segments `extractWithSegments` already produces, keyed by part, instead of decoding it again. The `resolveMessageBody` alternatives tests in `src/message-body.test.ts` already check one HTML part through both `htmlBody` and its item, and a named `text/html` part left out of its item and listed in `attachments`; add to that named-part test the assertion that `htmlBody` leaves it out too, and keep both tests passing through the change.
-
-## 45. A test fails when the README and CLI spec do not name exactly the commands whose help has Result fields sections
-
-The README paragraph and the CLI spec bullet that describe the `Result fields` sections each list, by hand, the commands that have them and the files `gmail-batch-fetch-window` describes. A check that parses that prose cannot be made reliable: wrapping, opening words, list commas, indentation and comments each break it. Move the inventory to where `src/cli/result-field-docs.test.ts` already reads a command instead:
-- name each command's headings, verbatim in backticks, in its README command-table row and in its `### <command>` section of the CLI spec;
-- cut the README paragraph and the spec bullet to the line format, naming no command or file, and say a `Result fields of <file>:` section exists for each file a command's row or section names one for.
-
-Then add a check over the commands' own help. For each command in `COMMANDS`, the `Result fields…` headings named in its row and section must equal the headings its help prints, and a row or section that names headings for a name not in `COMMANDS` is a gap. Read the documents as a reader sees them: parse them as CommonMark with GFM tables (`mdast-util-from-markdown` with `micromark-extension-gfm-table` and `mdast-util-gfm-table`, added as devDependencies), drop raw HTML, comments included, and cut each table row to its header's cell count, as GFM drops the cells past it. Then:
-- take rows from the body of a table headed `Command | MCP tool | Prints`, each named by the first word of the code span its first cell opens with;
-- take sections from top-level `###` headings of one word, each running to the next heading of level three or above;
-- count a heading as named only by a code span whose content, a line break read as a space, is the heading, outside code blocks;
-- check every row and section of a command on its own, so that a second one cannot hide a gap.
-
-Have the existing field check use the same rows and sections, each on its own, code blocks in a section included, as a JSON example there names fields to a reader.
-
-Run the cases on small documents the test holds, a command table and command sections for two commands with literal headings and a literal field, each case changing a literal line of them, so that no case depends on how the real documents are written. Check the real documents unchanged against the real help, and empty documents against the real help, which must give a gap for every heading it prints. Cover:
-- a removed row or section, one hidden in a comment, and the rows of a table without its delimiter row;
-- a heading left out, shown in a double-backtick span, spaced differently, in a cell GFM drops, or under a heading whose text is not the command;
-- a stale heading in a second row or section placed after the valid one;
-- a heading named for a command whose help prints none, or for a name that is no command;
-- a padded cell, a comment before the command, a closed, indented or commented heading, a heading broken across lines and a prose heading, which must pass;
-- decoys inside fenced examples, indented, unclosed or holding a comment opener, which must not count;
-- a field dropped from a row, from a second section placed after the valid one, or left only in a comment or a dropped cell, and a field named only in a code example, which must pass.
-
-Assert only the command and heading each gap names, without order, and for a field only the command, the field and the place.
