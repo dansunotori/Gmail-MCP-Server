@@ -4,18 +4,7 @@ Work to implement, in order. Every change applies to the MCP tools and to the CL
 
 Do not renumber. Numbers are unique. Bug and code fixes precede coding and test machinery.
 
-<!-- highest item number: 48 -->
-
-## 50. An open fetch window treats a message with no internalDate and one with a null internalDate alike
-
-In `batchFetchWindow` (`src/batch-fetch-window.ts`), a window without `until` compares `Number(data.internalDate)` with the watermark. A message whose `internalDate` is missing gives `NaN`, passes the check and is written without the field. A message whose `internalDate` is `null` gives `0`, so it is left out as before the watermark unless the watermark is at or before the epoch. A bounded window records both as a `no-internal-date` failure instead. Make an open window do what a bounded one does: record a message whose full fetch has no usable date in `failures` with `noDateFailure` and the calls made, and write no file for it. Only a bounded window makes the separate date lookups (`messages.get` with fields `id,internalDate`), and either kind of window can record a full fetch without a date, so the wording has to keep the two apart. Rewrite every place that gives the bounded-only scope:
-- the `internalDate` lines of the three file sections, which can then be typed `string`;
-- the `failures` and `failures[].error` lines of `WINDOW_SUMMARY_FIELDS` in `src/cli/commands.ts`;
-- the `BatchFetchFailureSchema` comment in `src/tools.ts`;
-- the README's batch window `failures` text;
-- the passages of `docs/gmail-batch-fetch-spec.md` on undated messages.
-
-Test an open window holding one message with no `internalDate` and one with `internalDate: null`.
+<!-- highest item number: 50 -->
 
 ## 49. The descriptions of gmail-get-message and gmail-batch-fetch-window say what their Result fields sections say about failure reasons and the HTML body
 

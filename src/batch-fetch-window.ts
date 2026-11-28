@@ -397,8 +397,9 @@ export async function batchFetchWindow(
       continue;
     }
     const internal = Number(data.internalDate);
-    // A bounded window holds only messages it can date inside it.
-    if (untilMs !== undefined && usableDate(data) === undefined) {
+    // A window holds only messages it can date: one Gmail gives without a usable date, missing
+    // or null, is recorded and left out, in an open window as in a bounded one.
+    if (usableDate(data) === undefined) {
       failures.push(noDateFailure(id, calls));
       continue;
     }

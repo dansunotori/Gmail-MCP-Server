@@ -1454,9 +1454,8 @@ const unreadableMessage = { ...message, payload: { mimeType: 'multipart/mixed', 
 // the watermark of a readable message with a named inline part, a message in no thread none of
 // whose deferred parts can be fetched and one of whose headers has no value, and a message Gmail
 // no longer has, its spam listing failing with a 404 and its trash listing with no status, and
-// in:anywhere returning a message no other listing holds; a window with an end and no
-// cross-check; and a window from the epoch holding a message Gmail gives a null date. Each run
-// writes into its own directory under dir.
+// in:anywhere returning a message no other listing holds; and a window with an end and no
+// cross-check. Each run writes into its own directory under dir.
 async function windowRuns(): Promise<Array<{ printed: unknown; out: string }>> {
   // The watermark's second, as the window's after: bound counts it.
   const second = Date.parse('2026-09-07T12:00:00Z') / 1000;
@@ -1495,14 +1494,10 @@ async function windowRuns(): Promise<Array<{ printed: unknown; out: string }>> {
     }, { threadId: null }),
   });
   const bounded = gmailFor({ [`after:${second - 1} before:${second + 86401} -in:spam -in:trash`]: [] });
-  const fromEpoch = gmailFor({ 'after:-1 -in:spam -in:trash': ['dateless'] }, {
-    dateless: received('dateless', 0, readableMessage.payload, { internalDate: null }),
-  });
   const printed = [];
   for (const { gmail, argv, out } of [
     { gmail: open, argv: ['--watermark', '2026-09-07T12:00:00Z'], out: path.join(dir, 'open') },
     { gmail: bounded, argv: ['--watermark', '2026-09-07T12:00:00Z', '--until', '2026-09-08T12:00:00Z', '--no-cross-check'], out: path.join(dir, 'bounded') },
-    { gmail: fromEpoch, argv: ['--watermark', '1970-01-01T00:00:00Z', '--no-cross-check'], out: path.join(dir, 'epoch') },
   ]) {
     const { deps, json } = harness(gmail);
     await batchFetchWindowCommand(['--output-dir', out, ...argv], deps);

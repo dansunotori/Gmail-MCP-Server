@@ -91,9 +91,9 @@ not modify its environment".
 4. If listed count exceeds `max_messages`, return the truncation result (see Output) and stop.
 5. For every listed ID, `users.messages.get` with `format: "full"`. Skip (do not write) any
    message whose `internalDate < boundaryMs`, whose `internalDate > untilMs` when `until` is
-   given, or whose `labelIds` include `SPAM` or `TRASH`. With `until`, a message whose full
-   fetch carries no `internalDate` is not written either, and is a `failures` entry with
-   `status` `"no-internal-date"`. Record per-message fetch failures as `{ id, error, operation, status, attempts }` (see
+   given, or whose `labelIds` include `SPAM` or `TRASH`. A message whose full fetch carries no
+   usable `internalDate` (missing, `null` or not a number) is not written either, with or
+   without `until`, and is a `failures` entry with `status` `"no-internal-date"`. Record per-message fetch failures as `{ id, error, operation, status, attempts }` (see
    Tool result); a failure must not abort the run.
 
    Retry policy, applied through one helper to every Gmail call the tool
@@ -207,9 +207,9 @@ part and `calendar-part-fetch: ` for a calendar part, `body-part-charset: <chars
 `calendar-part-charset: <charset>` for a stored part in a charset the decoder does not know,
 `calendar-part: <reason>` for a calendar part that could not be parsed, or `no internalDate`); `operation` is `"messages.get"`, `"body-part-fetch"`,
 `"calendar-part"` or `"cross-check"`; `status` is the numeric HTTP status, the network code /
-error name as a string, `"unparseable"`, or `"no-internal-date"` when Gmail answered a date
-lookup or full fetch of a bounded window without the message's `internalDate` (the call
-succeeded; the date is what is missing); `attempts` is the number of calls made (1 when not
+error name as a string, `"unparseable"`, or `"no-internal-date"` when Gmail answered a full
+fetch in any window, or a bounded window's date lookup, without a usable `internalDate` (the
+call succeeded; the date is what is missing); `attempts` is the number of calls made (1 when not
 retryable, otherwise up to 5).
 
 `crossCheck` is always present. When the check ran it has the shape above with `status`

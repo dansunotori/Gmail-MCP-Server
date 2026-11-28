@@ -945,6 +945,22 @@ describe('batchFetchWindow: end bound', () => {
     expect(result.failures).toEqual([expect.objectContaining({ id: 'undated', operation: 'messages.get', status: 'no-internal-date', attempts: 1 })]);
   });
 
+  it('writes no message of an open window whose full fetch carries no date, missing or null alike, recording each', async () => {
+    const { internalDate: _dropped, ...missing } = message('missing', BOUNDARY + 1);
+    const gmail = fakeGmail({
+      lists: { [WINDOW_QUERY]: [{ ids: ['missing', 'nulled', 'dated'] }] },
+      messages: { missing, nulled: { ...message('nulled', BOUNDARY + 1), internalDate: null }, dated: message('dated', BOUNDARY + 1) },
+    });
+    const result = await run(gmail, dir, { cross_check: false });
+
+    expect(result).toMatchObject({ status: 'incomplete', listed: 3, inWindow: 1, belowBoundaryOrExcluded: 0 });
+    expect(messageContents(dir).map(content => content.id)).toEqual(['dated']);
+    expect(result.failures).toEqual([
+      { id: 'missing', error: 'no internalDate', operation: 'messages.get', status: 'no-internal-date', attempts: 1 },
+      { id: 'nulled', error: 'no internalDate', operation: 'messages.get', status: 'no-internal-date', attempts: 1 },
+    ]);
+  });
+
   it('dates no message of the check when the interior cannot be listed, its status being failed already', async () => {
     const gmail = fakeGmail({
       lists: { ...boundedLists([], { anywhere: ['s1', 's2'] }), [INTERIOR_QUERY]: [httpError(500)] },

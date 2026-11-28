@@ -360,17 +360,21 @@ export const BatchFetchWindowSchema = strictInput({
   }
 });
 
-// One entry per Gmail call that was given up on after its retries, and per calendar part
-// that could not be read. `error` is the failure string (HTTP status, network code or error
-// name, prefixed `body-part-fetch: ` for a body part and `calendar-part-fetch: ` for a
-// calendar part, or `calendar-part: <reason>` for a calendar part that could not be parsed);
-// `status` is the same value typed: the numeric HTTP status, the network code or error name
-// as a string, "unparseable", or "no-internal-date" for a bounded window's date lookup that
-// Gmail answered without the date.
+// One entry per Gmail call that was given up on after its retries, per body or calendar part
+// that could not be read, and per message Gmail answered without a usable date.
 const BatchFetchFailureSchema = z.object({
   id: NonEmptyString,
+  // The failure string: the HTTP status, network code or error name, prefixed
+  // `body-part-fetch: ` for a body part and `calendar-part-fetch: ` for a calendar part;
+  // `body-part-charset: <charset>` or `calendar-part-charset: <charset>` for a part in a
+  // charset the decoder does not know; `calendar-part: <reason>` for a calendar part that
+  // could not be parsed; `no internalDate` for a message without a usable date.
   error: z.string(),
   operation: z.enum(['messages.get', 'body-part-fetch', 'calendar-part', 'cross-check']),
+  // The same value typed: the numeric HTTP status, the network code or error name as a
+  // string, "unknown-charset", "unparseable", or "no-internal-date" for a message Gmail
+  // answered without a usable date: its full fetch in any window, or its date lookup in a
+  // bounded one.
   status: z.union([z.number().int(), NonEmptyString]),
   attempts: z.number().int().min(1),
 }).strict();
