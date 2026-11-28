@@ -125,9 +125,9 @@ const SEARCH: CommandSpec = {
         ['count', 'number', 'Always: the number of items in messages, which is not the number of all matches when more match than one page of results holds.'],
         ['messages', 'array of object', "Always: the first page of Gmail's results for the query, at most --max-results messages (10 when not given), in Gmail's order; [] when Gmail lists none. Matches past that page are not fetched."],
         ['messages[].id', 'string', 'Always: the Gmail message ID.'],
-        ['messages[].subject', 'string', 'Always: the value of the header named exactly Subject, capitalisation included; "" when there is none so named or its value is empty.'],
-        ['messages[].from', 'string', 'Always: the value of the header named exactly From, capitalisation included; "" when there is none so named or its value is empty.'],
-        ['messages[].date', 'string', 'Always: the value of the header named exactly Date, capitalisation included, as written; "" when there is none so named or its value is empty.'],
+        ['messages[].subject', 'string', 'Always: the message\'s first Subject header, matched without regard to case; "" when it has none or Gmail gives it no value.'],
+        ['messages[].from', 'string', 'Always: the message\'s first From header, matched as subject is; "" when it has none or Gmail gives it no value.'],
+        ['messages[].date', 'string', 'Always: the message\'s first Date header as written, matched as subject is; "" when it has none or Gmail gives it no value.'],
     ] }],
 };
 

@@ -14,6 +14,7 @@ import {
   formatSearchEmailsText,
   getInboxWithThreads,
   getThread,
+  listInboxThreads,
   readEmail,
   searchEmails,
 } from './read-tools.js';
@@ -134,6 +135,14 @@ describe('searchEmails', () => {
     ]);
   });
 
+  it('reads Subject, From and Date whatever their capitalisation', async () => {
+    const { gmail } = fakeGmail({
+      listed: [{ id: 'a' }],
+      messages: { a: { payload: { headers: [{ name: 'subject', value: 'Hi' }, { name: 'FROM', value: 'x@y' }, { name: 'date', value: 'D1' }] } } },
+    });
+    expect(await searchEmails(gmail, { query: 'q' })).toEqual([{ id: 'a', subject: 'Hi', from: 'x@y', date: 'D1' }]);
+  });
+
   it('passes maxResults through and returns nothing when Gmail lists nothing', async () => {
     const { gmail, list } = fakeGmail({ listed: undefined });
     expect(await searchEmails(gmail, { query: 'q', maxResults: 3 })).toEqual([]);
@@ -146,6 +155,19 @@ describe('searchEmails', () => {
       { id: 'b', subject: '', from: '', date: '' },
     ])).toBe('ID: a\nSubject: Hi\nFrom: x@y\nDate: D1\n\nID: b\nSubject: \nFrom: \nDate: \n');
     expect(formatSearchEmailsText([])).toBe('');
+  });
+});
+
+describe('listInboxThreads', () => {
+  it("summarises each thread by its latest message's Subject, From and Date, whatever their capitalisation", async () => {
+    const latest = { payload: { headers: [{ name: 'subject', value: 'Re: Hi' }, { name: 'FROM', value: 'x@y' }, { name: 'date', value: 'D2' }] } };
+    const gmail = { users: { threads: {
+      list: async () => ({ data: { threads: [{ id: 'th1', snippet: 's', historyId: 'h' }] } }),
+      get: async () => ({ data: { messages: [{ payload: { headers: [] } }, latest] } }),
+    } } } as unknown as gmail_v1.Gmail;
+    expect(await listInboxThreads(gmail, {})).toEqual({ resultCount: 1, threads: [{
+      threadId: 'th1', snippet: 's', historyId: 'h', messageCount: 2, latestMessage: { from: 'x@y', subject: 'Re: Hi', date: 'D2' },
+    }] });
   });
 });
 

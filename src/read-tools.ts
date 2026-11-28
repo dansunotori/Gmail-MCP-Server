@@ -13,7 +13,7 @@ import { EmailAttachment, emailToHtml, emailToTxt, gmailMessageToJson } from './
 import { attachmentParts, findAttachmentPart } from './attachment-part.js';
 import { resolveCalendarPart } from './calendar-part.js';
 import { withContext } from './error-text.js';
-import { isPlainTextStub, optionalHeader, resolveMessageBody, selectBody, type Alternative, type BodySource, type HtmlBodyFields, type MessagePart } from './message-body.js';
+import { headerValue, isPlainTextStub, optionalHeader, resolveMessageBody, selectBody, type Alternative, type BodySource, type HtmlBodyFields, type MessagePart } from './message-body.js';
 
 // Type definitions for Gmail API responses
 export interface GmailMessagePart {
@@ -103,12 +103,12 @@ export async function searchEmails(
                 format: 'metadata',
                 metadataHeaders: ['Subject', 'From', 'Date'],
             });
-            const headers = detail.data.payload?.headers || [];
+            const headers = detail.data.payload?.headers;
             return {
                 id: msg.id!,
-                subject: headers.find(h => h.name === 'Subject')?.value || '',
-                from: headers.find(h => h.name === 'From')?.value || '',
-                date: headers.find(h => h.name === 'Date')?.value || '',
+                subject: headerValue(headers, 'Subject'),
+                from: headerValue(headers, 'From'),
+                date: headerValue(headers, 'Date'),
             };
         })
     );
@@ -393,16 +393,16 @@ export async function getInboxWithThreads(gmail: gmail_v1.Gmail, args: { query?:
         const summaries = await Promise.all(threads.map(async thread => {
             const detail = await gmail.users.threads.get({ userId: 'me', id: thread.id!, format: 'metadata', metadataHeaders: ['Subject', 'From', 'Date'] });
             const messages = detail.data.messages || [];
-            const latestHeaders = messages[messages.length - 1]?.payload?.headers || [];
+            const latestHeaders = messages[messages.length - 1]?.payload?.headers;
             return {
                 threadId: thread.id || '',
                 snippet: thread.snippet || '',
                 historyId: thread.historyId || '',
                 messageCount: messages.length,
                 latestMessage: {
-                    from: latestHeaders.find(h => h.name === 'From')?.value || '',
-                    subject: latestHeaders.find(h => h.name === 'Subject')?.value || '',
-                    date: latestHeaders.find(h => h.name === 'Date')?.value || '',
+                    from: headerValue(latestHeaders, 'From'),
+                    subject: headerValue(latestHeaders, 'Subject'),
+                    date: headerValue(latestHeaders, 'Date'),
                 },
             };
         }));

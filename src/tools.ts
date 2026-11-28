@@ -513,7 +513,7 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: "search_emails",
-    description: "Searches for emails using Gmail search syntax",
+    description: "Searches for emails using Gmail search syntax. Each message found is given with its ID and its Subject, From and Date headers, matched without regard to case.",
     schema: SearchEmailsSchema,
     scopes: ["gmail.readonly", "gmail.modify"],
     annotations: { title: "Search Emails", readOnlyHint: true },
@@ -544,7 +544,7 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: "list_inbox_threads",
-    description: "Lists email threads matching a query (default: inbox). Returns thread-level view with snippet, message count, and latest message metadata.",
+    description: "Lists email threads matching a query (default: inbox). Returns thread-level view with snippet, message count, and the latest message's From, Subject and Date headers, matched without regard to case.",
     schema: ListInboxThreadsSchema,
     scopes: ["gmail.readonly", "gmail.modify"],
     annotations: { title: "List Inbox Threads", readOnlyHint: true },

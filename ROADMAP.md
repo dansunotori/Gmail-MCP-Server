@@ -4,15 +4,7 @@ Work to implement, in order. Every change applies to the MCP tools and to the CL
 
 Do not renumber. Numbers are unique. Bug and code fixes precede coding and test machinery.
 
-<!-- highest item number: 44 -->
-
-## 47. search_emails and list_inbox_threads match the Subject, From and Date headers without regard to case
-
-`searchEmails` in `src/read-tools.ts` finds the `Subject`, `From` and `Date` headers with `h.name === 'Subject'` and so on, and the latest-message summary of `listInboxThreads` does the same. A header Gmail gives as `subject` or `FROM` therefore reads as `""` in `search_emails`, `gmail-search`, `list_inbox_threads` and `gmail-list-inbox-threads`. `read_email`'s `extractHeaders`, `headerValue` in `src/message-body.ts` and the window files all match without regard to case. Make both functions read the three through `headerValue`. Then:
-- rewrite gmail-search's `messages[].subject`, `messages[].from` and `messages[].date` lines in `src/cli/commands.ts` to say they are matched without regard to case;
-- update the `search_emails` and `list_inbox_threads` descriptions to match.
-
-Test `searchEmails` and `listInboxThreads` with headers named `subject`, `FROM` and `date`.
+<!-- highest item number: 47 -->
 
 ## 48. One attachment list for read_email and the window message files
 
