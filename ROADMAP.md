@@ -40,7 +40,25 @@ A session that loses a peer's request (an editor restart drops the conversation)
 
 ## 45. A test fails when the README and CLI spec do not name exactly the commands whose help has Result fields sections
 
-The README paragraph and the CLI spec bullet that describe the `Result fields` sections each list, by hand, the commands that have them and the files `gmail-batch-fetch-window` describes. Add to `src/cli/result-field-docs.test.ts` a test that reads the backticked `gmail-*` names in that README paragraph and spec bullet, and the `Result fields of <x>:` headings each command's `--help` prints. It then fails, naming the difference, when either text names a command whose spec has no `result` entry or leaves one out, or does not name a heading a command prints. Test it with a command dropped from the README copy, and with a heading missing from the spec copy.
+The README paragraph and the CLI spec bullet that describe the `Result fields` sections each list, by hand, the commands that have them and the files `gmail-batch-fetch-window` describes. A check that parses that prose cannot be made reliable: wrapping, opening words, list commas, indentation and comments each break it. Move the inventory to where `src/cli/result-field-docs.test.ts` already reads a command instead:
+- name each command's headings, verbatim in backticks, in its README command-table row and in its `### <command>` section of the CLI spec;
+- cut the README paragraph and the spec bullet to the line format, naming no command or file, and say a `Result fields of <file>:` section exists for each file a command's row or section names one for.
+
+Then add a check over the commands' own help. For each command in `COMMANDS`, the backticked `Result fields…` headings in its row and section must equal the headings its help prints, and a row or section that names headings for a command not in `COMMANDS` is a gap. Read the documents as a reader sees them, which the reviews of this item showed means all of these:
+- leave out HTML comments and fenced code blocks, a fence indented by up to three spaces included, before finding any row or section;
+- take rows only from the table under the `| Command | MCP tool | Prints |` header, however a cell is padded;
+- take sections only from real `### <command>` headings, a closing run of `#` allowed;
+- read line breaks inside a section as spaces.
+
+Have the existing field check use the same row and section lookup. Test it on the real documents changed where the check reads them:
+- a removed row;
+- a heading removed from a section, or hidden in a comment;
+- a heading named for a command whose help prints none;
+- a row for a command that does not exist, placed in the table;
+- a padded cell and a closed heading, which must still pass;
+- a complete decoy command table and a decoy section inside fenced examples, which must not count.
+
+Assert only that a gap names the command and heading.
 
 ## 46. npm run help:fields prints a command's Result fields sections as JSON, parsed by the same reader the help test uses
 
