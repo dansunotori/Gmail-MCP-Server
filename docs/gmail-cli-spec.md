@@ -155,7 +155,8 @@ the node's MIME part identifier (`""` for the root node), `plain` the text of it
 when it has none; a container child (`multipart/related` holding the HTML) gives the unnamed text
 parts it holds directly, several of one type joined in MIME order. A deferred child that cannot be
 fetched or decoded leaves its `plain` or `html` `null` and gives the item `error`
-(`body-part-fetch: <status>` or `body-part-charset: <charset>`); an unnamed HTML part outside the
+(`body-part-fetch: <code>`, `<code>` being the HTTP status, network error code or error name, or
+`body-part-charset: <charset>`); an unnamed HTML part outside the
 node is in no item (`htmlBody` joins it with the other HTML parts, or is `null` when one of them
 cannot be read), and `alternatives` is `[]` for a message with no such node.
 It is the `alternatives` that `gmail-batch-fetch-window` writes for the same message, and it does

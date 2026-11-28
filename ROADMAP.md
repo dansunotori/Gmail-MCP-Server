@@ -6,10 +6,6 @@ Do not renumber. Numbers are unique. Bug and code fixes precede coding and test 
 
 <!-- highest item number: 50 -->
 
-## 49. The descriptions of gmail-get-message and gmail-batch-fetch-window say what their Result fields sections say about failure reasons and the HTML body
-
-`ALTERNATIVES_HELP` in `src/cli/commands.ts`, used in both descriptions, gives a deferred part's failure as `body-part-fetch: <status>`, but the code writes `failureCode`, which can be a network error code or an error name. Two descriptions say `htmlBodyError` appears only when the HTML part "cannot be fetched", leaving out an HTML part whose charset cannot be decoded: `gmail-get-message`'s, for both `htmlBodyError` and `plainBodyError`, and `gmail-batch-fetch-window`'s own sentence on `messages/NNN.json`, for `htmlBodyError`. `gmail-get-message`'s `--format` text says markdown falls back to the plain text "when there is no HTML", not "when the HTML is empty". Rewrite these passages in present-tense wording so they agree with the `Result fields` lines beside them: `<code>`, fetched or decoded, and HTML that is not empty. Keep the strings that `src/cli/result-field-docs.test.ts` and the `htmlBody` help test match.
-
 ## 36. One reader for the blob batch output that check-duplicates and check-roadmap parse
 
 `writeStagedFiles` in `scripts/check-duplicates.mjs` and `headRoadmap` in `scripts/check-roadmap.mjs` each parse `git cat-file --batch` output by hand: the `<sha> <type> <size>` header, the content of that size and the `missing` answer. Move the parsing into one function in `scripts/script-support.mjs` that takes the output buffer and returns each object's type and content, or `missing`, in input order, and use it from both. Test it with a found blob holding multi-byte text, a missing object and two blobs in one output.

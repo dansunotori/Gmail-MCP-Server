@@ -142,7 +142,7 @@ export const searchCommand: Command = async (argv, deps) => {
 };
 
 // The alternatives field as gmail-get-message prints it and each window message file carries it.
-const ALTERNATIVES_HELP = 'alternatives [{partId, plain, html, error}] holds one item per multipart/alternative node, in MIME order, a nested node being an item of its own: partId is the node\'s MIME part identifier (the root node\'s is ""); plain is the text of its unnamed text/plain child and html the markup of its unnamed text/html child as delivered, each null when it has none, a child that is itself a container (multipart/related holding the HTML) giving the unnamed text/plain or text/html parts it holds directly, several of one type joined in MIME order; when such a part is deferred and cannot be fetched or decoded, plain or html is null and error gives the reason (body-part-fetch: <status>, or body-part-charset: <charset>), error being present only then. An unnamed HTML part outside the node is in no item; htmlBody joins it with the other HTML parts, or is null when one of them cannot be read. alternatives is [] when the message has none.';
+const ALTERNATIVES_HELP = 'alternatives [{partId, plain, html, error}] holds one item per multipart/alternative node, in MIME order, a nested node being an item of its own: partId is the node\'s MIME part identifier (the root node\'s is ""); plain is the text of its unnamed text/plain child and html the markup of its unnamed text/html child as delivered, each null when it has none, a child that is itself a container (multipart/related holding the HTML) giving the unnamed text/plain or text/html parts it holds directly, several of one type joined in MIME order; when such a part is deferred and cannot be fetched or decoded, plain or html is null and error gives the reason (body-part-fetch: <code>, <code> being the HTTP status, network error code or error name, or body-part-charset: <charset>), error being present only then. An unnamed HTML part outside the node is in no item; htmlBody joins it with the other HTML parts, or is null when one of them cannot be read. alternatives is [] when the message has none.';
 
 // The result fields of a message's HTML part, its plain part's failure and its
 // multipart/alternative nodes, as gmail-get-message prints them and each window message file
@@ -170,14 +170,14 @@ const GET_MESSAGE: CommandSpec = {
     name: 'gmail-get-message',
     tool: 'read_email',
     synopsis: 'gmail-get-message <message_id> [--format text|markdown] [-o <file>]',
-    description: `Reads one message like the read_email MCP tool and prints id, threadId, subject, from, to, cc, date, messageIdHeader (the Message-ID header, null when absent), labels, body, bodySource (text, html or html-over-stub), htmlBody (the text/html part as delivered, also when body is the plain part, or null when the message has no HTML part; null with htmlBodyError giving the reason when the HTML part cannot be fetched), alternatives, plainBodyError (only when the text/plain part cannot be fetched: the reason, the body being chosen without it) and attachments [{id or inlineBase64, filename, mimeType, size}] (id for a part Gmail delivers by attachment ID, inlineBase64, its data, for a named part Gmail delivers inline). ${ALTERNATIVES_HELP} body is never cut short: no size limit applies, so it holds all the text of the part it comes from, with malformed bytes decoded as U+FFFD; a deferred part whose fetch still fails after its retries, or whose charset the decoder does not know, is left out and named in plainBodyError or htmlBodyError, and a sign-in failure fails the whole command instead; a message with a text/calendar part also gets calendarMethod and, for a reply, calendarReply {attendee, partstat}, and calendarFailures when the part cannot be read. alternatives, like htmlBody, does not change with --format.`,
+    description: `Reads one message like the read_email MCP tool and prints id, threadId, subject, from, to, cc, date, messageIdHeader (the Message-ID header, null when absent), labels, body, bodySource (text, html or html-over-stub), htmlBody (the text/html part as delivered, also when body is the plain part, or null when the message has no HTML part; null with htmlBodyError giving the reason when the HTML part cannot be fetched or decoded), alternatives, plainBodyError (only when the text/plain part cannot be fetched or decoded: the reason, the body being chosen without it) and attachments [{id or inlineBase64, filename, mimeType, size}] (id for a part Gmail delivers by attachment ID, inlineBase64, its data, for a named part Gmail delivers inline). ${ALTERNATIVES_HELP} body is never cut short: no size limit applies, so it holds all the text of the part it comes from, with malformed bytes decoded as U+FFFD; a deferred part whose fetch still fails after its retries, or whose charset the decoder does not know, is left out and named in plainBodyError or htmlBodyError, and a sign-in failure fails the whole command instead; a message with a text/calendar part also gets calendarMethod and, for a reply, calendarReply {attendee, partstat}, and calendarFailures when the part cannot be read. alternatives, like htmlBody, does not change with --format.`,
     arguments: [['<message_id>', 'A Gmail message ID, as gmail-search prints it.']],
     example: 'gmail-get-message 18f2a9c4e1b7d3a0',
     flags: {
         format: {
             type: 'string',
             placeholder: 'text|markdown',
-            description: "Body format. text (default) is read_email's body: the plain-text part, the HTML when there is none, or the HTML converted to text when the plain part is only a stub. markdown converts the HTML part to Markdown, falling back to the plain text when there is no HTML. Either way bodySource names the part the body came from.",
+            description: "Body format. text (default) is read_email's body: the plain-text part, the HTML when there is none, or the HTML converted to text when the plain part is only a stub. markdown converts the HTML part to Markdown, falling back to the text body when the message's HTML is empty. Either way bodySource names the part the body came from.",
             example: 'gmail-get-message 18f2a9c4e1b7d3a0 --format markdown',
         },
         ...commonFlags('gmail-get-message', 'gmail-get-message 18f2a9c4e1b7d3a0 --output message.json'),
@@ -371,7 +371,7 @@ const BATCH_FETCH_WINDOW: CommandSpec = {
         "and prints the tool's result unchanged. Deletes and recreates <dir>/messages/ and rewrites",
         '<dir>/manifest.json and <dir>/window-metadata.json, but only when messages/ is absent, empty',
         'or carries the marker a previous run wrote; a window larger than --max-messages writes nothing.',
-        'Each messages/NNN.json carries body and bodySource as read_email chooses them, with HTML alone converted to text, and htmlBody: the text/html part as delivered, also when body is the plain part, or null when the message has no HTML part. When the HTML part cannot be fetched, htmlBody is null and htmlBodyError gives the reason; when the text/plain part cannot be fetched or decoded, plainBodyError gives the reason. A message with a text/calendar part also carries calendarMethod and, for a reply, calendarReply {attendee, partstat}.',
+        'Each messages/NNN.json carries body and bodySource as read_email chooses them, with HTML alone converted to text, and htmlBody: the text/html part as delivered, also when body is the plain part, or null when the message has no HTML part. When the HTML part cannot be fetched or decoded, htmlBody is null and htmlBodyError gives the reason; when the text/plain part cannot be fetched or decoded, plainBodyError gives the reason. A message with a text/calendar part also carries calendarMethod and, for a reply, calendarReply {attendee, partstat}.',
         `Each messages/NNN.json also carries alternatives, as gmail-get-message prints it: ${ALTERNATIVES_HELP}`,
         'body is never cut short: no size limit applies, so it holds all the text of the part it comes from (a plain part with the whitespace around it trimmed), with malformed bytes decoded as U+FFFD. A deferred part whose fetch still fails after its retries, or whose charset the decoder does not know, is left out, named in plainBodyError or htmlBodyError and in failures (and in the error of each alternatives item holding it, once in failures), and the status is incomplete; a sign-in failure fails the whole command instead.',
     ].join('\n'),
@@ -835,10 +835,11 @@ const GET_THREAD: CommandSpec = {
         'body, bodySource, htmlBody, labelIds, attachments: [{filename, mimeType, size}]}]}. Each body',
         "follows gmail-get-message: the plain part, the HTML part converted to text when the plain",
         'part is only a stub, or the HTML as it is when there is no plain part, with',
-        "gmail-get-message's plainBodyError when the text/plain part cannot be fetched. With --format full",
-        "each message also gets gmail-get-message's htmlBody, the text/html part as delivered, or",
-        'null when the message has no HTML part, and null with htmlBodyError giving the reason when',
-        'the HTML part cannot be fetched; metadata and minimal carry no htmlBody. A message with a',
+        "gmail-get-message's plainBodyError when the text/plain part cannot be fetched or decoded. With",
+        "--format full each message also gets gmail-get-message's htmlBody, the text/html part as",
+        'delivered, or null when the message has no HTML part, and null with htmlBodyError giving the',
+        'reason when the HTML part cannot be fetched or decoded; metadata and minimal carry no htmlBody.',
+        'A message with a',
         "text/calendar part also gets gmail-get-message's calendarMethod, calendarReply and",
         'calendarFailures.',
     ].join('\n'),
@@ -928,7 +929,8 @@ const DOWNLOAD_EMAIL: CommandSpec = {
         'plain part, or the HTML part converted to text when there is no plain part or it is only a',
         'stub (json also keeps both parts and bodySource, htmlBody, the text/html part as delivered,',
         'or null when the message has no HTML part, and null with htmlBodyError giving the reason when',
-        'the HTML part cannot be fetched, plainBodyError when the text/plain part cannot be fetched,',
+        'the HTML part cannot be fetched or decoded, plainBodyError when the text/plain part cannot be',
+        'fetched or decoded,',
         'and calendarMethod, calendarReply and calendarFailures for a message with a text/calendar',
         'part); a txt file whose text/plain part cannot be fetched, or whose text/plain part is',
         'missing or a stub and whose HTML part cannot be fetched, is an error; eml is the raw RFC 822',
