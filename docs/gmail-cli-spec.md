@@ -24,6 +24,19 @@ This document is self-contained and the output contracts below are the requireme
   each file under `messages/`, so a hard link to one is refused too.
 - `--auth` signs in (the server's OAuth flow) and exits; `--help`/`-h` shows help with one example
   per flag.
+- The help of `gmail-search`, `gmail-get-message`, `gmail-download-attachment`,
+  `gmail-get-attachment-text` and `gmail-create-draft` names every field of the JSON a run prints
+  in a `Result fields:` section, after the examples and notes and before the output and exit-code
+  lines; a command that writes files can also have a `Result fields of <file>:` section for each.
+  Each field is one line, `  name (type): meaning`, at a two-space indent:
+  - `name[].field` names a field of an array's items, and `name.field` a field of an object;
+  - the type is JSON kinds joined by ` or `, with `array of <kind>` for an array;
+  - the meaning starts by saying when the field is present (`Always:`, or the condition) and says
+    when it is null.
+
+  A wrapped meaning continues on lines indented six spaces, which name no field, and a blank line
+  ends the section. The sections come from the `result` entry of the command's spec
+  (`src/cli/commands.ts`). They cover a run's output, not `--auth`'s `{authenticated, scopes}`.
 - Same semantics as the MCP tool: the CLI calls the same core function the server calls, so the
   Gmail calls, defaults, guards and retry policy cannot drift apart.
 - Reuse the existing OAuth machinery: `~/.gmail-mcp/gcp-oauth.keys.json` +
@@ -373,7 +386,13 @@ Never print tokens or full request headers to stderr.
 - `src/cli/commands.test.ts`: every command's output shape, flags, defaults, usage errors, exit
   codes, `--help` (one example per flag), `--auth` and `--output` (including a symlink followed
   by `..`, a hard link, and capitalisation on case-insensitive platforms), with a fake Gmail client;
-  `gmail-batch-fetch-window` against a temporary directory, including the guard refusal.
+  `gmail-batch-fetch-window` against a temporary directory, including the guard refusal. For each
+  command with `Result fields` sections, it runs the command in the cases that give each optional
+  field and each kind a field's type names, reads the sections from the command's `--help` output
+  as a consumer would, and fails on a field the output or a written file carries that its section
+  does not name, a field a section names that no run gives, a kind the field's type does not allow,
+  a kind the type names that no run gives, and a field whose meaning starts `Always` missing from
+  an object that holds its siblings.
 - `src/cli/tool-cli-parity.test.ts`: every input of a command's MCP tool has a flag or positional
   (the field in kebab case, `--<field>-file`, the singular for a list, `--no-<field>` for a
   boolean, or one the command's spec maps in `fields`), unless the spec lists it in `inputOnly`

@@ -45,6 +45,7 @@ import {
     type Command,
     type CommandSpec,
     type ReservedPath,
+    type ResultField,
 } from './common.js';
 
 export type { CliDeps } from './common.js';
@@ -119,6 +120,15 @@ const SEARCH: CommandSpec = {
         ...commonFlags('gmail-search', "gmail-search 'label:receipts' --output receipts.json"),
     },
     notes: ["A query that starts with '-' goes after '--': gmail-search -- '-in:inbox subject:report'"],
+    result: [{ fields: [
+        ['query', 'string', 'Always: the <gmail query> argument as given.'],
+        ['count', 'number', 'Always: the number of items in messages, which is not the number of all matches when more match than one page of results holds.'],
+        ['messages', 'array of object', "Always: the first page of Gmail's results for the query, at most --max-results messages (10 when not given), in Gmail's order; [] when Gmail lists none. Matches past that page are not fetched."],
+        ['messages[].id', 'string', 'Always: the Gmail message ID.'],
+        ['messages[].subject', 'string', 'Always: the value of the header named exactly Subject, capitalisation included; "" when there is none so named or its value is empty.'],
+        ['messages[].from', 'string', 'Always: the value of the header named exactly From, capitalisation included; "" when there is none so named or its value is empty.'],
+        ['messages[].date', 'string', 'Always: the value of the header named exactly Date, capitalisation included, as written; "" when there is none so named or its value is empty.'],
+    ] }],
 };
 
 export const searchCommand: Command = async (argv, deps) => {
@@ -133,6 +143,27 @@ export const searchCommand: Command = async (argv, deps) => {
 
 // The alternatives field as gmail-get-message prints it and each window message file carries it.
 const ALTERNATIVES_HELP = 'alternatives [{partId, plain, html, error}] holds one item per multipart/alternative node, in MIME order, a nested node being an item of its own: partId is the node\'s MIME part identifier (the root node\'s is ""); plain is the text of its unnamed text/plain child and html the markup of its unnamed text/html child as delivered, each null when it has none, a child that is itself a container (multipart/related holding the HTML) giving the unnamed text/plain or text/html parts it holds directly, several of one type joined in MIME order; when such a part is deferred and cannot be fetched or decoded, plain or html is null and error gives the reason (body-part-fetch: <status>, or body-part-charset: <charset>), error being present only then. An unnamed HTML part outside the node is in no item; htmlBody joins it with the other HTML parts, or is null when one of them cannot be read. alternatives is [] when the message has none.';
+
+// The result fields of a message's HTML part, its plain part's failure, its
+// multipart/alternative nodes and its calendar part, as gmail-get-message prints them.
+const HTML_BODY_FIELDS: ResultField[] = [
+    ['htmlBody', 'string or null', 'Always: the message\'s unnamed text/html body parts as delivered, joined in MIME order ("" for such a part with no data), also when body is the plain text; null when the message has no unnamed text/html part or one of them cannot be fetched or decoded. A named text/html part is an attachment and never in it.'],
+    ['htmlBodyError', 'string', 'Only when an unnamed text/html body part cannot be fetched or decoded (htmlBody is then null): one reason per such part, joined by "; ", each body-part-fetch: <code> or body-part-charset: <charset>, <code> being the HTTP status, network error code or error name.'],
+];
+const PLAIN_BODY_ERROR_FIELD: ResultField = ['plainBodyError', 'string', 'Only when an unnamed text/plain body part cannot be fetched or decoded: one reason per such part, joined and formed as in htmlBodyError; body is then chosen without that part.'];
+const ALTERNATIVES_FIELDS: ResultField[] = [
+    ['alternatives', 'array of object', 'Always: one item per multipart/alternative part of the message, in MIME order, a nested one being an item of its own; [] when there is none.'],
+    ['alternatives[].partId', 'string', 'Always: the node\'s partId as Gmail gives it; "" when Gmail gives none.'],
+    ['alternatives[].plain', 'string or null', "Always: the node's unnamed text/plain children joined in MIME order (a child with subparts standing for the parts it holds directly), a deferred one by its fetched text; null when there is none or one of them cannot be fetched or decoded."],
+    ['alternatives[].html', 'string or null', "Always: the node's unnamed text/html children as delivered, taken and joined as for plain; null when there is none or one of them cannot be fetched or decoded."],
+    ['alternatives[].error', 'string', 'Only when a deferred child of the node cannot be fetched or decoded: one reason per such child, joined and formed as in htmlBodyError.'],
+];
+const CALENDAR_FIELDS: ResultField[] = [
+    ['calendarMethod', 'string', 'Only when a text/calendar part of the message can be read and parsed: the METHOD, upper-cased, of the first such part in MIME order.'],
+    ['calendarReply', 'object', "Only when that first parsed part's METHOD is REPLY: its replying attendee."],
+    ['calendarReply.attendee', 'string', "Always in calendarReply: the attendee's address, mailto: removed."],
+    ['calendarReply.partstat', 'string', "Always in calendarReply: the attendee's PARTSTAT, upper-cased."],
+];
 
 const GET_MESSAGE: CommandSpec = {
     name: 'gmail-get-message',
@@ -150,6 +181,29 @@ const GET_MESSAGE: CommandSpec = {
         },
         ...commonFlags('gmail-get-message', 'gmail-get-message 18f2a9c4e1b7d3a0 --output message.json'),
     },
+    result: [{ fields: [
+        ['id', 'string', 'Always: the message ID Gmail gives, or the <message_id> argument when Gmail gives none.'],
+        ['threadId', 'string', 'Always: the Gmail thread ID; "" when Gmail gives none.'],
+        ['subject', 'string', 'Always: the message\'s first Subject header, matched without regard to case; "" when it has none or its value is empty.'],
+        ['from', 'string', 'Always: the message\'s From header, matched as subject is; "" when it has none or its value is empty.'],
+        ['to', 'string', 'Always: the message\'s To header, matched as subject is; "" when it has none or its value is empty.'],
+        ['cc', 'string', 'Always: the message\'s Cc header, matched as subject is; "" when it has none or its value is empty.'],
+        ['date', 'string', 'Always: the message\'s Date header as written, matched as subject is; "" when it has none or its value is empty.'],
+        ['messageIdHeader', 'string or null', 'Always: the message\'s first Message-ID header, matched without regard to case ("" when Gmail gives it no value); null when the message has none.'],
+        ['labels', 'array of string', "Always: the message's Gmail label IDs; [] when Gmail gives none."],
+        ['body', 'string', 'Always: chosen from the body text that could be read, a part that cannot be fetched or decoded being left out (plainBodyError or htmlBodyError then names it). With --format text: the plain text as delivered, except the HTML as delivered when the plain text is empty or only whitespace and the HTML is not, and the HTML converted to text when the plain text is a stub and the HTML is not only whitespace. With --format markdown: the HTML converted to Markdown whenever it is not empty, otherwise as with --format text. "" when no body text can be read.'],
+        ['bodySource', 'string', 'Always: with --format text, html or html-over-stub in the two exceptions body names, text otherwise, also when no body text can be read; with --format markdown, whenever the HTML is not empty, html-over-stub when --format text gives it and html otherwise, and else as with --format text.'],
+        ...HTML_BODY_FIELDS,
+        ...ALTERNATIVES_FIELDS,
+        PLAIN_BODY_ERROR_FIELD,
+        ['attachments', 'array of object', 'Always: one item per part Gmail delivers by attachment ID, in MIME order, except an unnamed text/plain or text/html part, which is body text; a part Gmail delivers inline is never in it; [] when there is none.'],
+        ['attachments[].id', 'string', "Always: the part's attachment ID, as gmail-download-attachment and gmail-get-attachment-text take it."],
+        ['attachments[].filename', 'string', "Always: the part's filename; attachment-<id> when it has none."],
+        ['attachments[].mimeType', 'string', "Always: the part's MIME type; application/octet-stream when it has none."],
+        ['attachments[].size', 'number', "Always: the part's size in bytes as Gmail reports it; 0 when Gmail reports none."],
+        ...CALENDAR_FIELDS,
+        ['calendarFailures', 'array of string', 'Only when a text/calendar part cannot be fetched, decoded or parsed: one reason per such part, in MIME order, each calendar-part-fetch: <code>, calendar-part-charset: <charset> or calendar-part: <reason>, <code> as in htmlBodyError.'],
+    ] }],
 };
 
 // The Markdown body and the part it came from: the HTML part whenever there is one (still
@@ -226,6 +280,11 @@ const DOWNLOAD_ATTACHMENT: CommandSpec = {
         },
         ...commonFlags('gmail-download-attachment', 'gmail-download-attachment 18f2a9c4e1b7d3a0 ANGjdJ8x --save-path /tmp --output saved.json'),
     },
+    result: [{ fields: [
+        ['path', 'string', 'Always: the absolute path the attachment was saved to.'],
+        ['size', 'number', 'Always: the number of bytes saved.'],
+        ['mimeType', 'string', "Always: the MIME type of the message part the attachment is matched to; application/octet-stream when the message has no attachment part, when --filename is given and no part can be matched, or when the matched part has no MIME type."],
+    ] }],
 };
 
 export const downloadAttachmentCommand: Command = async (argv, deps) => {
@@ -372,6 +431,20 @@ const GET_ATTACHMENT_TEXT: CommandSpec = {
         'listed above). A sign-in, network or Gmail failure exits with its own code instead.',
     ],
     exitCodes: '6 attachment protected, encrypted, corrupt or unsupported',
+    result: [{ fields: [
+        ['name', 'string', "Always: the matched part's filename, or the filename its Content-Disposition header names; attachment when neither gives one."],
+        ['format', 'string', "Always: the format the text was read as, from name's extension or else the part's MIME type: pdf, docx, xlsx, xlsm, xls, csv, txt, md, or text for any other text/* type."],
+        ['text', 'string', 'Always: the page of the extracted text this call returns, which is the whole text when it fits in one page and no --offset is given.'],
+        ['truncated', 'boolean', 'Always: true exactly when the text goes on after this page (nextOffset is then a number).'],
+        ['sheets', 'array of object or null', 'Always: for xlsx, xlsm, xls and csv, one item per sheet of the whole attachment in workbook order, a CSV being one sheet, the same on every page; null for every other format.'],
+        ['sheets[].name', 'string', "Always: the sheet's name, for a CSV the attachment's name without its extension, with each run of line breaks and tabs replaced by one space."],
+        ['sheets[].rows', 'number', "Always: the number of rows of the sheet's populated span."],
+        ['sheets[].columns', 'number', "Always: the number of columns of the sheet's populated span."],
+        ['offset', 'number', 'Only when the text is cut or --offset is given: the UTF-8 byte of the whole text this page starts at.'],
+        ['keptBytes', 'number', 'Only when the text is cut or --offset is given: the UTF-8 bytes of this page.'],
+        ['totalBytes', 'number', 'Only when the text is cut or --offset is given: the UTF-8 bytes of the whole text.'],
+        ['nextOffset', 'number or null', 'Only when the text is cut or --offset is given: the byte the next page starts at, to pass as --offset; null when this page ends the text.'],
+    ] }],
 };
 
 export const getAttachmentTextCommand: Command = async (argv, deps) => {
@@ -502,6 +575,18 @@ const CREATE_DRAFT: CommandSpec = {
         },
         ...commonFlags('gmail-create-draft', 'gmail-create-draft --to alice@example.com --subject Hi --body Hello --output draft.json'),
     },
+    result: [{ fields: [
+        ['draft_id', 'string', 'Always: the ID Gmail gives the saved draft, or the ID it was created under when Gmail gives none.'],
+        ['message_id', 'string', 'Always: the ID of the saved draft\'s message; "" when Gmail gives none.'],
+        ['thread_id', 'string', 'Always: the ID of the thread the saved draft is in; "" when Gmail gives none.'],
+        ['to', 'array of string', "Always: the addresses in the saved draft's To header, each comma-separated part read as the address inside <> or else as itself when it holds an @, any other part left out; [] when there is no To header."],
+        ['cc', 'array of string', "Always: the addresses in the saved draft's Cc header, read as to is; [] when there is no Cc header."],
+        ['bcc', 'array of string', "Always: the addresses in the saved draft's Bcc header, read as to is; [] when there is no Bcc header."],
+        ['subject', 'string', 'Always: the saved draft\'s Subject header; "" when it has none.'],
+        ['attachments', 'array of object', 'Always: one item per part of the saved draft that has a filename, in MIME order, except a part whose Content-Disposition starts with inline and that has a Content-ID; [] when there is none.'],
+        ['attachments[].name', 'string', "Always: the part's filename."],
+        ['attachments[].size', 'number', "Always: the part's size in bytes as Gmail reports it; 0 when Gmail reports none."],
+    ] }],
 };
 
 const addressList = (value: string) => value.split(',').map(address => address.trim()).filter(address => address !== '');

@@ -682,50 +682,50 @@ describe('gmail-download-attachment', () => {
   });
 });
 
-describe('gmail-create-draft', () => {
-  // A saved draft as drafts.get returns it. Its values differ from any input, so a test can
-  // tell a read-back from an echo.
-  const savedDraft = {
-    id: 'r-draft-1',
-    message: {
-      id: 'm-draft-1',
-      threadId: 't-draft-1',
-      payload: {
-        mimeType: 'multipart/mixed',
-        headers: [
-          { name: 'To', value: 'Alice <alice@example.com>, bob@example.com' },
-          { name: 'Cc', value: 'carol@example.com' },
-          { name: 'Bcc', value: 'dave@example.com' },
-          { name: 'Subject', value: 'Saved subject' },
-        ],
-        parts: [
-          { mimeType: 'text/plain', body: { data: b64('saved body'), size: 10 } },
-          { mimeType: 'application/pdf', filename: 'saved.pdf', headers: [{ name: 'Content-Disposition', value: 'attachment; filename="saved.pdf"' }], body: { attachmentId: 'a1', size: 4321 } },
-          { mimeType: 'image/png', filename: 'logo.png', headers: [{ name: 'Content-Disposition', value: 'inline; filename="logo.png"' }, { name: 'Content-ID', value: '<logo>' }], body: { attachmentId: 'a2', size: 99 } },
-          // nodemailer marks an attached message inline without a Content-ID; it is still an attachment.
-          { mimeType: 'message/rfc822', filename: 'original.eml', headers: [{ name: 'Content-Disposition', value: 'inline; filename="original.eml"' }], body: { attachmentId: 'a3', size: 777 } },
-        ],
-      },
+// A saved draft as drafts.get returns it. Its values differ from any input, so a test can
+// tell a read-back from an echo.
+const savedDraft = {
+  id: 'r-draft-1',
+  message: {
+    id: 'm-draft-1',
+    threadId: 't-draft-1',
+    payload: {
+      mimeType: 'multipart/mixed',
+      headers: [
+        { name: 'To', value: 'Alice <alice@example.com>, bob@example.com' },
+        { name: 'Cc', value: 'carol@example.com' },
+        { name: 'Bcc', value: 'dave@example.com' },
+        { name: 'Subject', value: 'Saved subject' },
+      ],
+      parts: [
+        { mimeType: 'text/plain', body: { data: b64('saved body'), size: 10 } },
+        { mimeType: 'application/pdf', filename: 'saved.pdf', headers: [{ name: 'Content-Disposition', value: 'attachment; filename="saved.pdf"' }], body: { attachmentId: 'a1', size: 4321 } },
+        { mimeType: 'image/png', filename: 'logo.png', headers: [{ name: 'Content-Disposition', value: 'inline; filename="logo.png"' }, { name: 'Content-ID', value: '<logo>' }], body: { attachmentId: 'a2', size: 99 } },
+        // nodemailer marks an attached message inline without a Content-ID; it is still an attachment.
+        { mimeType: 'message/rfc822', filename: 'original.eml', headers: [{ name: 'Content-Disposition', value: 'inline; filename="original.eml"' }], body: { attachmentId: 'a3', size: 777 } },
+      ],
     },
-  };
+  },
+};
 
-  function draftGmail() {
-    const create = vi.fn(async (_params: { requestBody: { message: { raw: string; threadId?: string } } }) => ({ data: { id: 'r-draft-1' } }));
-    const get = vi.fn(async (_params: { id: string; format: string }) => ({ data: savedDraft }));
-    const send = vi.fn();
-    const threadsGet = vi.fn(async () => ({ data: { messages: [
-      { payload: { headers: [{ name: 'Message-ID', value: '<first@example.com>' }] } },
-      { payload: { headers: [{ name: 'Message-ID', value: '<last@example.com>' }] } },
-    ] } }));
-    const gmail = { users: {
-      drafts: { create, get, send },
-      messages: { send },
-      threads: { get: threadsGet },
-    } } as unknown as gmail_v1.Gmail;
-    const raw = () => Buffer.from(create.mock.calls[0][0].requestBody.message.raw, 'base64url').toString('utf8');
-    return { gmail, create, get, send, threadsGet, raw };
-  }
+function draftGmail() {
+  const create = vi.fn(async (_params: { requestBody: { message: { raw: string; threadId?: string } } }) => ({ data: { id: 'r-draft-1' } }));
+  const get = vi.fn(async (_params: { id: string; format: string }) => ({ data: savedDraft }));
+  const send = vi.fn();
+  const threadsGet = vi.fn(async () => ({ data: { messages: [
+    { payload: { headers: [{ name: 'Message-ID', value: '<first@example.com>' }] } },
+    { payload: { headers: [{ name: 'Message-ID', value: '<last@example.com>' }] } },
+  ] } }));
+  const gmail = { users: {
+    drafts: { create, get, send },
+    messages: { send },
+    threads: { get: threadsGet },
+  } } as unknown as gmail_v1.Gmail;
+  const raw = () => Buffer.from(create.mock.calls[0][0].requestBody.message.raw, 'base64url').toString('utf8');
+  return { gmail, create, get, send, threadsGet, raw };
+}
 
+describe('gmail-create-draft', () => {
   const write = (name: string, content: string | Buffer) => {
     const file = path.join(dir, name);
     fs.writeFileSync(file, content);
@@ -867,14 +867,15 @@ describe('gmail-create-draft', () => {
 
 // These tests fork real extraction workers, which take seconds each on a slow CI runner, so they
 // get the worker's own limit rather than vitest's five-second default.
-describe('gmail-get-attachment-text', { timeout: EXTRACTION_TIMEOUT_MS }, () => {
-  const attachmentGmail = (filename: string, mimeType: string, bytes: Buffer) => ({ users: { messages: {
-    attachments: { get: vi.fn(async () => ({ data: { data: bytes.toString('base64url') } })) },
-    get: vi.fn(async () => ({ data: { payload: { mimeType: 'multipart/mixed', parts: [
-      { mimeType, filename, body: { attachmentId: 'refetched', size: bytes.length } },
-    ] } } })),
-  } } }) as unknown as gmail_v1.Gmail;
+// A message holding one attachment, filename of mimeType, whose content is bytes.
+const attachmentGmail = (filename: string, mimeType: string, bytes: Buffer) => ({ users: { messages: {
+  attachments: { get: vi.fn(async () => ({ data: { data: bytes.toString('base64url') } })) },
+  get: vi.fn(async () => ({ data: { payload: { mimeType: 'multipart/mixed', parts: [
+    { mimeType, filename, body: { attachmentId: 'refetched', size: bytes.length } },
+  ] } } })),
+} } }) as unknown as gmail_v1.Gmail;
 
+describe('gmail-get-attachment-text', { timeout: EXTRACTION_TIMEOUT_MS }, () => {
   it('prints {name, format, text, truncated, sheets}', async () => {
     const workbook = fixtureFile('two-sheets.xlsx');
     const { deps, json } = harness(attachmentGmail('sales.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', workbook));
@@ -1315,5 +1316,180 @@ describe('gmail-download-email', () => {
     const failed = await downloadEmailCommand(['m1', '--save-path', dir, '--format', format], harness(gmail).deps).catch(error => error);
     expect(mapErrorToExitCode(failed)).toBe(5);
     expect(fs.existsSync(path.join(dir, `m1.${format}`))).toBe(false);
+  });
+});
+
+// The sections of a help text a consumer reads result fields from: each heading that starts
+// with "Result" and ends with ":", with its field lines, "  name (type): meaning", up to the
+// next blank line. A wrapped meaning continues on lines indented further, which name no field.
+function resultSections(help: string): Map<string, Map<string, { type: string; meaning: string }>> {
+  const sections = new Map<string, Map<string, { type: string; meaning: string }>>();
+  let current: Map<string, { type: string; meaning: string }> | undefined;
+  for (const line of help.split('\n')) {
+    if (/^Result.*:$/.test(line)) {
+      current = new Map();
+      sections.set(line.slice(0, -1), current);
+    } else if (line === '') {
+      current = undefined;
+    } else {
+      const field = /^ {2}(\S+) \(([^)]+)\): (.*)$/.exec(line);
+      if (current && field) current.set(field[1], { type: field[2], meaning: field[3] });
+    }
+  }
+  return sections;
+}
+
+// The objects in a value that hold a field path's last field: the value itself for a top-level
+// field, the items of an array for a step that ends in [].
+function holdersOf(value: unknown, name: string): Array<Record<string, unknown>> {
+  let found: unknown[] = [value];
+  for (const step of name.split('.').slice(0, -1)) {
+    const key = step.replace(/\[\]$/, '');
+    found = found.flatMap(item => {
+      const next = kindOf(item) === 'object' ? (item as Record<string, unknown>)[key] : undefined;
+      if (step.endsWith('[]')) return Array.isArray(next) ? next : [];
+      return next === undefined ? [] : [next];
+    });
+  }
+  return found.filter(item => kindOf(item) === 'object') as Array<Record<string, unknown>>;
+}
+
+// The JSON kind of a value, in the words a Result fields type uses.
+const kindOf = (value: unknown) => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
+
+// Every field path of a JSON value with the kinds it holds: an object's field as name.field, an
+// array's object items' fields as name[].field, and the kinds of an array's items under name[].
+function fieldKinds(value: unknown, found = new Map<string, Set<string>>(), prefix = ''): Map<string, Set<string>> {
+  const add = (key: string, kind: string) => found.set(key, (found.get(key) ?? new Set()).add(kind));
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      add(`${prefix}[]`, kindOf(item));
+      if (kindOf(item) === 'object' || kindOf(item) === 'array') fieldKinds(item, found, `${prefix}[]`);
+    }
+  } else if (kindOf(value) === 'object') {
+    for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+      const name = prefix === '' ? key : `${prefix}.${key}`;
+      add(name, kindOf(field));
+      if (kindOf(field) === 'object' || kindOf(field) === 'array') fieldKinds(field, found, name);
+    }
+  }
+  return found;
+}
+
+// Where the help's Result sections and a command's outputs disagree, one line each: a section
+// with no output or an output with no section, a field the output carries that the help does not
+// name, a field the help names that no output carries, a kind the field's type does not allow,
+// a kind the type allows that no output gives, and a field whose meaning starts "Always" missing
+// from an object that holds its siblings. A type is its alternatives joined by " or ",
+// "array of <kind>" being an array of items of that kind.
+function resultMismatches(sections: Map<string, Map<string, { type: string; meaning: string }>>, outputs: Record<string, unknown[]>): string[] {
+  const gaps: string[] = [];
+  for (const heading of new Set([...sections.keys(), ...Object.keys(outputs)])) {
+    const declared = sections.get(heading);
+    const values = outputs[heading];
+    if (declared === undefined || values === undefined) {
+      gaps.push(`${heading}: ${declared === undefined ? 'not in the help' : 'no output'}`);
+      continue;
+    }
+    const seen = new Map<string, Set<string>>();
+    for (const value of values) {
+      for (const [name, kinds] of fieldKinds(value)) seen.set(name, new Set([...(seen.get(name) ?? []), ...kinds]));
+    }
+    const fields = [...seen.keys()].filter(name => !name.endsWith('[]'));
+    for (const name of fields.filter(name => !declared.has(name))) gaps.push(`${heading}: ${name} is not named`);
+    for (const name of [...declared.keys()].filter(name => !seen.has(name))) gaps.push(`${heading}: ${name} is in no output`);
+    for (const [name, { meaning }] of declared) {
+      const key = name.split('.').at(-1)!;
+      if (meaning.startsWith('Always') && values.some(value => holdersOf(value, name).some(holder => !(key in holder)))) {
+        gaps.push(`${heading}: ${name} is not always there`);
+      }
+    }
+    for (const name of fields.filter(name => declared.has(name))) {
+      const { type } = declared.get(name)!;
+      const alternatives = type.split(' or ');
+      const itemKinds = alternatives.filter(kind => kind.startsWith('array of ')).map(kind => kind.slice('array of '.length));
+      const allowed = new Set(alternatives.map(kind => (kind.startsWith('array of ') ? 'array' : kind)));
+      const kinds = seen.get(name)!;
+      const items = seen.get(`${name}[]`) ?? new Set<string>();
+      for (const kind of kinds) if (!allowed.has(kind)) gaps.push(`${heading}: ${name} holds ${kind}, typed ${type}`);
+      for (const kind of items) if (!itemKinds.includes(kind)) gaps.push(`${heading}: ${name} holds items of ${kind}, typed ${type}`);
+      for (const kind of alternatives) {
+        const given = kind.startsWith('array of ') ? items.has(kind.slice('array of '.length)) : kinds.has(kind);
+        if (!given) gaps.push(`${heading}: ${name} never holds ${kind}, typed ${type}`);
+      }
+    }
+  }
+  return gaps;
+}
+
+// A Gmail serving data for every message, whose deferred parts all fail with a 404.
+const gmailWithLostParts = (data: unknown) => ({ users: { messages: {
+  get: async () => ({ data }),
+  attachments: { get: async () => { throw httpError(404); } },
+} } }) as unknown as gmail_v1.Gmail;
+
+// A message giving every field it can when each part reads: a Message-ID, a multipart/alternative
+// node, an attachment and a calendar reply.
+const readableMessage = { ...message, payload: { mimeType: 'multipart/mixed', headers: [...message.payload.headers, { name: 'Message-ID', value: '<inv.7@example.com>' }], parts: [
+  { partId: '0', mimeType: 'multipart/alternative', parts: [
+    { partId: '0.0', mimeType: 'text/plain', body: { data: b64('Invoice 7 attached') } },
+    { partId: '0.1', mimeType: 'text/html', body: { data: b64('<p>Invoice 7 attached</p>') } },
+  ] },
+  { partId: '1', mimeType: 'application/pdf', filename: 'invoice-7.pdf', body: { attachmentId: 'att-7', size: 70 } },
+  { partId: '2', mimeType: 'text/calendar', body: { data: b64('BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:u7\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n') } },
+] } };
+
+// A message whose plain, HTML and calendar parts are all deferred, so none of them reads from a
+// gmailWithLostParts.
+const unreadableMessage = { ...message, payload: { mimeType: 'multipart/mixed', headers: message.payload.headers, parts: [
+  { partId: '0', mimeType: 'multipart/alternative', parts: [
+    { partId: '0.0', mimeType: 'text/plain', body: { attachmentId: 'plain-7' } },
+    { partId: '0.1', mimeType: 'text/html', body: { attachmentId: 'html-7' } },
+  ] },
+  { partId: '1', mimeType: 'text/calendar', body: { attachmentId: 'calendar-7' } },
+] } };
+
+// Each command whose help has Result sections, with a run of the command in each case that
+// gives one of its optional fields, as every output of each section: what it prints under
+// "Result fields", and each file it writes under "Result fields of <file>".
+const RESULT_OUTPUTS: Array<[string, () => Promise<Record<string, unknown[]>>]> = [
+  ['gmail-search', async () => {
+    const { deps, json } = harness();
+    await searchCommand(['from:billing@example.com'], deps);
+    return { 'Result fields': [json()] };
+  }],
+  ['gmail-download-attachment', async () => {
+    const { deps, json } = harness();
+    await downloadAttachmentCommand(['m1', 'att-1', '--save-path', dir], deps);
+    return { 'Result fields': [json()] };
+  }],
+  ['gmail-create-draft', async () => {
+    const { deps, json } = harness(draftGmail().gmail);
+    await createDraftCommand(['--to', 'alice@example.com', '--subject', 'Hi', '--body', 'Hello'], deps);
+    return { 'Result fields': [json()] };
+  }],
+  ['gmail-get-attachment-text', async () => {
+    const workbook = harness(attachmentGmail('sales.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fixtureFile('two-sheets.xlsx')));
+    await getAttachmentTextCommand(['m1', 'a1'], workbook.deps);
+    const paged = harness(attachmentGmail('notes.txt', 'text/plain', Buffer.from('one\ntwo\n')));
+    await getAttachmentTextCommand(['m1', 'a1', '--offset', '0'], paged.deps);
+    // 514800 bytes of text, cut at the 500 KB ceiling with a page after it.
+    const cut = harness(attachmentGmail('log.txt', 'text/plain', Buffer.from(numberedLines(0, 5199))));
+    await getAttachmentTextCommand(['m1', 'a1'], cut.deps);
+    return { 'Result fields': [workbook.json(), paged.json(), cut.json()] };
+  }],
+  ['gmail-get-message', async () => {
+    const runs = [harness(gmailWithLostParts(readableMessage)), harness(gmailWithLostParts(unreadableMessage))];
+    for (const { deps } of runs) await getMessageCommand(['m1'], deps);
+    return { 'Result fields': runs.map(({ json }) => json()) };
+  }],
+];
+
+// The get-attachment-text runs fork real extraction workers, so they get the worker's own limit.
+describe('the Result fields sections of --help', { timeout: EXTRACTION_TIMEOUT_MS }, () => {
+  it.each(RESULT_OUTPUTS)('%s names every field of its output with each type it gives, and no field it never gives', async (name, outputs) => {
+    const { deps, out } = harness();
+    await COMMANDS.find(command => command.name === name)!.run(['--help'], deps);
+    expect(resultMismatches(resultSections(out.join('')), await outputs())).toEqual([]);
   });
 });

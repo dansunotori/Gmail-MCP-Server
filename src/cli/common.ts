@@ -206,6 +206,19 @@ export interface FlagSpec {
     example: string;
 }
 
+// One field of a command's JSON output: its path (name.field for a field of an object, name[].field
+// for a field of an array's items), its type (kinds joined by " or ", "array of <kind>" for an
+// array) and what it holds, saying when it is present ("Always", or the condition under which the
+// command writes it) and when it is null.
+export type ResultField = [name: string, type: string, meaning: string];
+
+// The fields of the JSON a command prints, or, with file, of a file it writes, which help lists
+// under "Result fields:" or "Result fields of <file>:".
+export interface ResultSection {
+    file?: string;
+    fields: ResultField[];
+}
+
 export interface CommandSpec {
     name: string;
     // The MCP tool the command exposes one to one (tool-cli-parity.test.ts checks it).
@@ -224,6 +237,8 @@ export interface CommandSpec {
     notes?: string[];
     // Exit codes only this command returns, appended to the common list, e.g. "6 …".
     exitCodes?: string;
+    // Every field of the JSON the command prints and of each file it writes.
+    result?: ResultSection[];
 }
 
 // The flags every tool takes. --output is listed first among them so that tool-specific flags
@@ -300,6 +315,15 @@ export function renderHelp(spec: CommandSpec): string {
     lines.push('Examples:', `  ${spec.example}`, ...Object.values(spec.flags).map(entry => `  ${entry.example}`), '');
     if (spec.notes && spec.notes.length > 0) {
         lines.push(...spec.notes.flatMap(fit), '');
+    }
+    // One line per field at a two-space indent, a wrapped meaning continuing at six, so a line
+    // that opens "  name (type): " always starts a field.
+    for (const section of spec.result ?? []) {
+        lines.push(
+            section.file === undefined ? 'Result fields:' : `Result fields of ${section.file}:`,
+            ...section.fields.flatMap(([name, type, meaning]) => wrap(`${name} (${type}): ${meaning}`, '  ', '      ')),
+            '',
+        );
     }
     lines.push(
         'Output: JSON on stdout (or in the --output file); diagnostics on stderr.',
