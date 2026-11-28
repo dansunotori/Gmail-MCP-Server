@@ -4,16 +4,7 @@ Work to implement, in order. Every change applies to the MCP tools and to the CL
 
 Do not renumber. Numbers are unique. Bug and code fixes precede coding and test machinery.
 
-<!-- highest item number: 47 -->
-
-## 48. One attachment list for read_email and the window message files
-
-`read_email` and `gmail-get-message` list attachments with `extractAttachments` in `src/read-tools.ts`: parts delivered by attachment ID as `{id, filename, mimeType, size}`, with `attachment-<id>` and `application/octet-stream` filled in when the part has none. The window message files list them with `walk` in `src/message-body.ts`: the same parts as `{filename, mimeType, size, attachmentId}` with `""` filled in, plus named parts Gmail delivers inline as `{…, inlineBase64}`. So `gmail-get-message` does not show an inline attachment that the window file holds. Derive the list `readEmail` returns from `walk`'s list, keeping `read_email`'s output shape and fallbacks, and list a named inline part too, with its `inlineBase64` in place of `id`. `downloadEmail` keeps its own attachment list, by attachment ID only, so the list `download_email` and `gmail-download-email` return and the JSON and text files they write never carry an attachment's content. The EML format still writes Gmail's raw message as it is, embedded attachments included. `formatReadEmailText` then names an inline attachment by filename, type and size, without an `ID:` line, so the `read_email` MCP text never carries `inlineBase64`. Rewrite:
-- the `attachments` lines of `gmail-get-message`'s `Result fields`, and its description's `attachments [{id, filename, mimeType, size}]`, to say which item of that JSON carries `id` (an attachment delivered by ID, which gmail-download-attachment and gmail-get-attachment-text take) and which carries `inlineBase64`;
-- the README's `gmail-get-message` command-table row, to the same JSON shapes;
-- the `read_email` tool description, and the README passage saying `read_email` shows a download ID for each attachment, to say its text gives an ID for an attachment delivered by ID and only the filename, type and size for an inline one.
-
-Add a named inline attachment to `readableMessage` in `src/cli/commands.test.ts`, beside the attachment delivered by ID, so the `Result fields` test of `gmail-get-message` sees both forms. Test a message holding both kinds through `readEmail` and `batchFetchWindow`, each listing both parts; through the `read_email` MCP handler, whose text names the inline part with no `ID: undefined` and no content; and through `downloadEmail`, whose result lists only the part with an ID.
+<!-- highest item number: 48 -->
 
 ## 50. An open fetch window treats a message with no internalDate and one with a null internalDate alike
 

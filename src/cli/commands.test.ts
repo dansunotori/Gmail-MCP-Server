@@ -1436,6 +1436,7 @@ const readableMessage = { ...message, payload: { mimeType: 'multipart/mixed', he
     { partId: '0.1', mimeType: 'text/html', body: { data: b64('<p>Invoice 7 attached</p>') } },
   ] },
   { partId: '1', mimeType: 'application/pdf', filename: 'invoice-7.pdf', body: { attachmentId: 'att-7', size: 70 } },
+  { partId: '1.5', mimeType: 'text/csv', filename: 'lines-7.csv', body: { data: b64('item,price\n'), size: 11 } },
   { partId: '2', mimeType: 'text/calendar', body: { data: b64('BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:u7\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n') } },
 ] } };
 

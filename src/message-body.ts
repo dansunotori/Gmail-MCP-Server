@@ -200,7 +200,8 @@ function walk(payload: MessagePart | null | undefined, out: ExtractedParts, segm
         attachmentId: payload.body.attachmentId,
       });
     }
-  } else if (payload.body?.data && payload.filename) {
+  } else if (typeof payload.body?.data === 'string' && payload.filename) {
+    // A named part's data is its content: "" is a zero-byte file, still an attachment.
     out.attachments.push({
       filename: payload.filename,
       mimeType: mime,

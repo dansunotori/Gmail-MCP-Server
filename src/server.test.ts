@@ -480,6 +480,21 @@ describe('MCP tool failures', () => {
       .toContain('- 18f2a9c4e1b7d3a0: Invalid label (code invalidArgument, HTTP 400)');
   });
 
+  it('read_email names a named inline attachment by filename, type and size, with no ID and no content', async () => {
+    const message = { id: 'm1', threadId: 't1', payload: { mimeType: 'multipart/mixed', headers: [], parts: [
+      { mimeType: 'text/plain', body: { data: Buffer.from('Hello').toString('base64') } },
+      { mimeType: 'text/csv', filename: 'totals.csv', body: { data: 'YSxiCg==', size: 3072 } },
+    ] } };
+    const { text } = await call({ users: { messages: { get: async () => ({ data: message }) } } }, 'read_email', { messageId: 'm1' });
+    const line = text.split('\n').find(candidate => candidate.includes('totals.csv'));
+    expect(line).toContain('text/csv');
+    expect(line).toContain('3 KB');
+    expect(line).toContain('inline');
+    expect(line).not.toContain('ID');
+    expect(text).not.toContain('YSxiCg==');
+    expect(text).not.toContain('undefined');
+  });
+
   it('never puts a token or request header in the text', async () => {
     const gmail = { users: { messages: { get: rejects(gmailError(401, 'Invalid Credentials', 'authError')) } } };
     const { text } = await call(gmail, 'read_email', { messageId: 'm1' });

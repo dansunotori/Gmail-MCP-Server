@@ -497,6 +497,22 @@ describe('batchFetchWindow: listing, fetching and output files', () => {
     expect(result).toMatchObject(summary);
   });
 
+  it('lists an attachment delivered by ID and named parts delivered inline, an empty one included, in the same message file', async () => {
+    const payload = { mimeType: 'multipart/mixed', headers: [], parts: [
+      { mimeType: 'text/plain', body: { data: b64('See attached') } },
+      { mimeType: 'application/pdf', filename: 'invoice.pdf', body: { attachmentId: 'att-1', size: 2048 } },
+      { mimeType: 'text/csv', filename: 'totals.csv', body: { data: 'YSxiCg==', size: 4 } },
+      { mimeType: 'text/plain', filename: 'empty.txt', body: { data: '', size: 0 } },
+    ] };
+    const gmail = fakeGmail({ lists: windowOnly(['a']), messages: { a: message('a', BOUNDARY + 1, { payload }) } });
+    await run(gmail, dir);
+    expect(messageContents(dir)[0].attachments).toEqual([
+      { filename: 'invoice.pdf', mimeType: 'application/pdf', size: 2048, attachmentId: 'att-1' },
+      { filename: 'totals.csv', mimeType: 'text/csv', size: 4, inlineBase64: 'YSxiCg==' },
+      { filename: 'empty.txt', mimeType: 'text/plain', size: 0, inlineBase64: '' },
+    ]);
+  });
+
   it('handles an empty window with empty files', async () => {
     const gmail = fakeGmail({ lists: windowOnly([]) });
     const result = await run(gmail, dir);

@@ -70,6 +70,12 @@ const fullMessage = {
   },
 };
 
+// fullMessage with a named CSV part Gmail delivers inline beside its PDF delivered by ID.
+const withInline = { ...fullMessage, payload: { ...fullMessage.payload, parts: [
+  ...fullMessage.payload.parts,
+  { mimeType: 'text/csv', filename: 'totals.csv', body: { data: 'YSxiCg==', size: 4 } },
+] } };
+
 describe('extractHeaders', () => {
   it('returns subject, from, to, cc, bcc, date and the RFC Message-ID, case-insensitively', () => {
     const headers = extractHeaders({
@@ -195,6 +201,31 @@ describe('readEmail', () => {
       alternatives: [],
       attachments: [{ id: 'att-1', filename: 'invoice.pdf', mimeType: 'application/pdf', size: 2048 }],
     });
+  });
+
+  it('lists a named part Gmail delivers inline beside one it delivers by ID, and prints the inline one with no ID', async () => {
+    const result = await readEmail(fakeGmail({ messages: { m1: withInline } }).gmail, { messageId: 'm1' });
+    expect(result.attachments).toEqual([
+      { id: 'att-1', filename: 'invoice.pdf', mimeType: 'application/pdf', size: 2048 },
+      { filename: 'totals.csv', mimeType: 'text/csv', size: 4, inlineBase64: 'YSxiCg==' },
+    ]);
+    const lines = formatReadEmailText(result).split('\n');
+    const pdf = lines.find(line => line.includes('invoice.pdf'));
+    const csv = lines.find(line => line.includes('totals.csv'));
+    expect(pdf).toContain('application/pdf');
+    expect(pdf).toContain('ID: att-1');
+    expect(csv).toContain('text/csv');
+    expect(csv).toContain('inline');
+    expect(csv).not.toContain('ID');
+  });
+
+  it('lists a named part Gmail delivers inline with no data, as a zero-byte attachment', async () => {
+    const empty = { ...fullMessage, payload: { ...fullMessage.payload, parts: [
+      fullMessage.payload.parts[0],
+      { mimeType: 'text/plain', filename: 'empty.txt', body: { data: '', size: 0 } },
+    ] } };
+    const result = await readEmail(fakeGmail({ messages: { m1: empty } }).gmail, { messageId: 'm1' });
+    expect(result.attachments).toEqual([{ filename: 'empty.txt', mimeType: 'text/plain', size: 0, inlineBase64: '' }]);
   });
 
   it('gives each multipart/alternative node as an item, and prints the items after the HTML part', async () => {
@@ -590,6 +621,18 @@ describe('deferred body parts in thread reads and downloads', () => {
       const saved = await downloadEmail(gmail, { messageId: 'dh', savePath: dir, format: 'json' });
       expect(saved.attachments).toEqual([{ id: 'att-1', ...pdfOnly[0] }]);
       expect(JSON.parse(fs.readFileSync(saved.path, 'utf8')).attachments).toEqual([{ id: 'att-1', ...pdfOnly[0] }]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('downloadEmail lists only the parts Gmail delivers by ID, never a named inline part with its content', async () => {
+    const { gmail } = fakeGmail({ messages: { m1: withInline } });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'read-tools-'));
+    try {
+      const saved = await downloadEmail(gmail, { messageId: 'm1', savePath: dir, format: 'json' });
+      expect(saved.attachments).toEqual([{ id: 'att-1', filename: 'invoice.pdf', mimeType: 'application/pdf', size: 2048 }]);
+      expect(fs.readFileSync(saved.path, 'utf8')).not.toContain('YSxiCg==');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

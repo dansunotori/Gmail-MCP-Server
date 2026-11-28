@@ -13,7 +13,7 @@ import { EmailAttachment, emailToHtml, emailToTxt, gmailMessageToJson } from './
 import { attachmentParts, findAttachmentPart } from './attachment-part.js';
 import { resolveCalendarPart } from './calendar-part.js';
 import { withContext } from './error-text.js';
-import { headerValue, isPlainTextStub, optionalHeader, resolveMessageBody, selectBody, type Alternative, type BodySource, type HtmlBodyFields, type MessagePart } from './message-body.js';
+import { headerValue, isPlainTextStub, optionalHeader, resolveMessageBody, selectBody, type Alternative, type BodySource, type HtmlBodyFields, type MessageAttachment, type MessagePart } from './message-body.js';
 
 // Type definitions for Gmail API responses
 export interface GmailMessagePart {
@@ -120,6 +120,18 @@ export function formatSearchEmailsText(results: SearchEmailsResult[]): string {
     ).join('\n');
 }
 
+// An attachment as read_email lists it, from the window fetch's own reader: a part Gmail
+// delivers by attachment ID, with that ID, or a named part Gmail delivers inline, with its data.
+export type ReadEmailAttachment = EmailAttachment | { filename: string; mimeType: string; size: number; inlineBase64: string };
+
+function readEmailAttachment(part: MessageAttachment): ReadEmailAttachment {
+    const mimeType = part.mimeType || 'application/octet-stream';
+    if (part.attachmentId !== undefined) {
+        return { id: part.attachmentId, filename: part.filename || `attachment-${part.attachmentId}`, mimeType, size: part.size };
+    }
+    return { filename: part.filename, mimeType, size: part.size, inlineBase64: part.inlineBase64 ?? '' };
+}
+
 export interface ReadEmailResult {
     id: string;
     threadId: string;
@@ -150,7 +162,7 @@ export interface ReadEmailResult {
     // Only a message whose text/plain part could not be fetched carries this: the reason, so
     // the body, chosen without that part, never reads as complete.
     plainBodyError?: string;
-    attachments: EmailAttachment[];
+    attachments: ReadEmailAttachment[];
     // Only a message with a text/calendar part carries these, read by the window fetch's own
     // reader (resolveCalendarPart): its METHOD and, for a REPLY, the replying attendee.
     calendarMethod?: string;
@@ -183,10 +195,10 @@ export async function readEmail(gmail: gmail_v1.Gmail, args: { messageId: string
     const { subject, from, to, cc, bcc, date } = extractHeaders(response.data.payload);
     const messageIdHeader = optionalHeader(response.data.payload?.headers, 'Message-ID');
     const threadId = response.data.threadId || '';
-    const attachments = extractAttachments(response.data.payload as GmailMessagePart);
     // The window fetch's own reader, so a part Gmail defers is fetched once and serves both
-    // body and htmlBody.
-    const { text, html, htmlBody, htmlBodyError, plainBodyError, alternatives } = await resolveMessageBody(gmail, response.data.id || args.messageId, response.data.payload as MessagePart);
+    // body and htmlBody, and the attachments are the ones the window's message file lists.
+    const { text, html, htmlBody, htmlBodyError, plainBodyError, alternatives, attachments: parts } = await resolveMessageBody(gmail, response.data.id || args.messageId, response.data.payload as MessagePart);
+    const attachments = parts.map(readEmailAttachment);
     const { body, bodySource } = selectBody(text, html, 'keep-html');
     const calendar = await calendarFields(gmail, response.data.id || args.messageId, response.data.payload);
 
@@ -246,7 +258,7 @@ export function formatReadEmailText(email: ReadEmailResult): string {
     // Add attachment info to output if any are present
     const attachmentInfo = attachments.length > 0 ?
         `\n\nAttachments (${attachments.length}):\n` +
-        attachments.map(a => `- ${a.filename} (${a.mimeType}, ${Math.round(a.size/1024)} KB, ID: ${a.id})`).join('\n') : '';
+        attachments.map(a => `- ${a.filename} (${a.mimeType}, ${Math.round(a.size/1024)} KB, ${'id' in a ? `ID: ${a.id}` : 'inline'})`).join('\n') : '';
 
     // The HTML part comes last, so everything before it reads as it does without one.
     const htmlPart = email.htmlBodyError !== undefined
