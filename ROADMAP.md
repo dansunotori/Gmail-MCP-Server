@@ -44,18 +44,21 @@ The README paragraph and the CLI spec bullet that describe the `Result fields` s
 - name each command's headings, verbatim in backticks, in its README command-table row and in its `### <command>` section of the CLI spec;
 - cut the README paragraph and the spec bullet to the line format, naming no command or file, and say a `Result fields of <file>:` section exists for each file a command's row or section names one for.
 
-Then add a check over the commands' own help. For each command in `COMMANDS`, the backticked `Result fields…` headings in its row and section must equal the headings its help prints, and a row or section that names headings for a command not in `COMMANDS` is a gap. Read the documents as a reader sees them, which the reviews of this item showed means all of these:
-- leave out HTML comments and fenced code blocks, a fence indented by up to three spaces included, before finding any row or section;
-- take rows only from the table under the `| Command | MCP tool | Prints |` header, however a cell is padded;
-- take sections only from real `### <command>` headings, a closing run of `#` allowed;
-- read line breaks inside a section as spaces.
+Then add a check over the commands' own help. For each command in `COMMANDS`, the `Result fields…` headings named in its row and section must equal the headings its help prints, and a row or section that names headings for a name not in `COMMANDS` is a gap. Read the documents as a reader sees them: parse them as CommonMark with GFM tables (`mdast-util-from-markdown` with `micromark-extension-gfm-table` and `mdast-util-gfm-table`, added as devDependencies), drop raw HTML, comments included, and cut each table row to its header's cell count, as GFM drops the cells past it. Then:
+- take rows from the body of a table headed `Command | MCP tool | Prints`, each named by the first word of the code span its first cell opens with;
+- take sections from top-level `###` headings of one word, each running to the next heading of level three or above;
+- count a heading as named only by a code span whose content, a line break read as a space, is the heading, outside code blocks;
+- check every row and section of a command on its own, so that a second one cannot hide a gap.
 
-Have the existing field check use the same row and section lookup. Test it on the real documents changed where the check reads them:
-- a removed row;
-- a heading removed from a section, or hidden in a comment;
-- a heading named for a command whose help prints none;
-- a row for a command that does not exist, placed in the table;
-- a padded cell and a closed heading, which must still pass;
-- a complete decoy command table and a decoy section inside fenced examples, which must not count.
+Have the existing field check use the same rows and sections, each on its own, code blocks in a section included, as a JSON example there names fields to a reader.
 
-Assert only that a gap names the command and heading.
+Run the cases on small documents the test holds, a command table and command sections for two commands with literal headings and a literal field, each case changing a literal line of them, so that no case depends on how the real documents are written. Check the real documents unchanged against the real help, and empty documents against the real help, which must give a gap for every heading it prints. Cover:
+- a removed row or section, one hidden in a comment, and the rows of a table without its delimiter row;
+- a heading left out, shown in a double-backtick span, spaced differently, in a cell GFM drops, or under a heading whose text is not the command;
+- a stale heading in a second row or section placed after the valid one;
+- a heading named for a command whose help prints none, or for a name that is no command;
+- a padded cell, a comment before the command, a closed, indented or commented heading, a heading broken across lines and a prose heading, which must pass;
+- decoys inside fenced examples, indented, unclosed or holding a comment opener, which must not count;
+- a field dropped from a row, from a second section placed after the valid one, or left only in a comment or a dropped cell, and a field named only in a code example, which must pass.
+
+Assert only the command and heading each gap names, without order, and for a field only the command, the field and the place.
