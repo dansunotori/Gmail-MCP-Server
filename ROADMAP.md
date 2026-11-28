@@ -6,6 +6,38 @@ Do not renumber. Numbers are unique. Bug and code fixes precede coding and test 
 
 <!-- highest item number: 44 -->
 
+## 47. search_emails and list_inbox_threads match the Subject, From and Date headers without regard to case
+
+`searchEmails` in `src/read-tools.ts` finds the `Subject`, `From` and `Date` headers with `h.name === 'Subject'` and so on, and the latest-message summary of `listInboxThreads` does the same. A header Gmail gives as `subject` or `FROM` therefore reads as `""` in `search_emails`, `gmail-search`, `list_inbox_threads` and `gmail-list-inbox-threads`. `read_email`'s `extractHeaders`, `headerValue` in `src/message-body.ts` and the window files all match without regard to case. Make both functions read the three through `headerValue`. Then:
+- rewrite gmail-search's `messages[].subject`, `messages[].from` and `messages[].date` lines in `src/cli/commands.ts` to say they are matched without regard to case;
+- update the `search_emails` and `list_inbox_threads` descriptions to match.
+
+Test `searchEmails` and `listInboxThreads` with headers named `subject`, `FROM` and `date`.
+
+## 48. One attachment list for read_email and the window message files
+
+`read_email` and `gmail-get-message` list attachments with `extractAttachments` in `src/read-tools.ts`: parts delivered by attachment ID as `{id, filename, mimeType, size}`, with `attachment-<id>` and `application/octet-stream` filled in when the part has none. The window message files list them with `walk` in `src/message-body.ts`: the same parts as `{filename, mimeType, size, attachmentId}` with `""` filled in, plus named parts Gmail delivers inline as `{…, inlineBase64}`. So `gmail-get-message` does not show an inline attachment that the window file holds. Derive the list `readEmail` returns from `walk`'s list, keeping `read_email`'s output shape and fallbacks, and list a named inline part too, with its `inlineBase64` in place of `id`. `downloadEmail` keeps its own attachment list, by attachment ID only, so the list `download_email` and `gmail-download-email` return and the JSON and text files they write never carry an attachment's content. The EML format still writes Gmail's raw message as it is, embedded attachments included. `formatReadEmailText` then names an inline attachment by filename, type and size, without an `ID:` line, so the `read_email` MCP text never carries `inlineBase64`. Rewrite:
+- the `attachments` lines of `gmail-get-message`'s `Result fields`, and its description's `attachments [{id, filename, mimeType, size}]`, to say which item of that JSON carries `id` (an attachment delivered by ID, which gmail-download-attachment and gmail-get-attachment-text take) and which carries `inlineBase64`;
+- the README's `gmail-get-message` command-table row, to the same JSON shapes;
+- the `read_email` tool description, and the README passage saying `read_email` shows a download ID for each attachment, to say its text gives an ID for an attachment delivered by ID and only the filename, type and size for an inline one.
+
+Add a named inline attachment to `readableMessage` in `src/cli/commands.test.ts`, beside the attachment delivered by ID, so the `Result fields` test of `gmail-get-message` sees both forms. Test a message holding both kinds through `readEmail` and `batchFetchWindow`, each listing both parts; through the `read_email` MCP handler, whose text names the inline part with no `ID: undefined` and no content; and through `downloadEmail`, whose result lists only the part with an ID.
+
+## 50. An open fetch window treats a message with no internalDate and one with a null internalDate alike
+
+In `batchFetchWindow` (`src/batch-fetch-window.ts`), a window without `until` compares `Number(data.internalDate)` with the watermark. A message whose `internalDate` is missing gives `NaN`, passes the check and is written without the field. A message whose `internalDate` is `null` gives `0`, so it is left out as before the watermark unless the watermark is at or before the epoch. A bounded window records both as a `no-internal-date` failure instead. Make an open window do what a bounded one does: record a message whose full fetch has no usable date in `failures` with `noDateFailure` and the calls made, and write no file for it. Only a bounded window makes the separate date lookups (`messages.get` with fields `id,internalDate`), and either kind of window can record a full fetch without a date, so the wording has to keep the two apart. Rewrite every place that gives the bounded-only scope:
+- the `internalDate` lines of the three file sections, which can then be typed `string`;
+- the `failures` and `failures[].error` lines of `WINDOW_SUMMARY_FIELDS` in `src/cli/commands.ts`;
+- the `BatchFetchFailureSchema` comment in `src/tools.ts`;
+- the README's batch window `failures` text;
+- the passages of `docs/gmail-batch-fetch-spec.md` on undated messages.
+
+Test an open window holding one message with no `internalDate` and one with `internalDate: null`.
+
+## 49. The descriptions of gmail-get-message and gmail-batch-fetch-window say what their Result fields sections say about failure reasons and the HTML body
+
+`ALTERNATIVES_HELP` in `src/cli/commands.ts`, used in both descriptions, gives a deferred part's failure as `body-part-fetch: <status>`, but the code writes `failureCode`, which can be a network error code or an error name. Two descriptions say `htmlBodyError` appears only when the HTML part "cannot be fetched", leaving out an HTML part whose charset cannot be decoded: `gmail-get-message`'s, for both `htmlBodyError` and `plainBodyError`, and `gmail-batch-fetch-window`'s own sentence on `messages/NNN.json`, for `htmlBodyError`. `gmail-get-message`'s `--format` text says markdown falls back to the plain text "when there is no HTML", not "when the HTML is empty". Rewrite these passages in present-tense wording so they agree with the `Result fields` lines beside them: `<code>`, fetched or decoded, and HTML that is not empty. Keep the strings that `src/cli/result-field-docs.test.ts` and the `htmlBody` help test match.
+
 ## 36. One reader for the blob batch output that check-duplicates and check-roadmap parse
 
 `writeStagedFiles` in `scripts/check-duplicates.mjs` and `headRoadmap` in `scripts/check-roadmap.mjs` each parse `git cat-file --batch` output by hand: the `<sha> <type> <size>` header, the content of that size and the `missing` answer. Move the parsing into one function in `scripts/script-support.mjs` that takes the output buffer and returns each object's type and content, or `missing`, in input order, and use it from both. Test it with a found blob holding multi-byte text, a missing object and two blobs in one output.
@@ -37,3 +69,11 @@ A session that loses a peer's request (an editor restart drops the conversation)
 ## 43. One body-part predicate in message-body.ts shared by walk and alternativesOf
 
 `walk` and `alternativesOf` in `src/message-body.ts` each decide on their own which parts are body text (a `text/plain` or `text/html` part with no filename) and how an inline one is decoded, and `alternativesOf` falls back to `''` for a deferred part it finds in neither outcome map. If the two rules drift, an `alternatives` item can read `''` with no `error` where `body` and `htmlBody` read the part differently. Move the rule into one exported `isBodyPart(part)` used by both, and have `alternativesOf` read a part's text from the decoded segments `extractWithSegments` already produces, keyed by part, instead of decoding it again. The `resolveMessageBody` alternatives tests in `src/message-body.test.ts` already check one HTML part through both `htmlBody` and its item, and a named `text/html` part left out of its item and listed in `attachments`; add to that named-part test the assertion that `htmlBody` leaves it out too, and keep both tests passing through the change.
+
+## 45. A test fails when the README and CLI spec do not name exactly the commands whose help has Result fields sections
+
+The README paragraph and the CLI spec bullet that describe the `Result fields` sections each list, by hand, the commands that have them and the files `gmail-batch-fetch-window` describes. Add to `src/cli/result-field-docs.test.ts` a test that reads the backticked `gmail-*` names in that README paragraph and spec bullet, and the `Result fields of <x>:` headings each command's `--help` prints. It then fails, naming the difference, when either text names a command whose spec has no `result` entry or leaves one out, or does not name a heading a command prints. Test it with a command dropped from the README copy, and with a heading missing from the spec copy.
+
+## 46. npm run help:fields prints a command's Result fields sections as JSON, parsed by the same reader the help test uses
+
+A consumer that confirms a field from an installed CLI's help has to parse the `Result fields` sections itself. Move `resultSections` from `src/cli/commands.test.ts` into `src/cli/common.ts` beside `renderHelp`, and use it from the test. Then add `scripts/help-fields.mjs`, run as `npm run help:fields -- <command> [<field>]`. It runs the linked command's `--help` and prints `{section: {field: {type, meaning}}}`, with the whole meaning across its continuation lines. With `<field>` it prints only that field's entries in every section, and it exits 1 naming the sections it read when no section has the field. Describe it in `AGENTS.md`. Test it against the built `gmail-get-message` for `attachments[].id`, which is found, and for `attachmentId`, which is not.
