@@ -25,10 +25,11 @@ This document is self-contained and the output contracts below are the requireme
 - `--auth` signs in (the server's OAuth flow) and exits; `--help`/`-h` shows help with one example
   per flag.
 - The help of `gmail-search`, `gmail-get-message`, `gmail-download-attachment`,
-  `gmail-get-attachment-text` and `gmail-create-draft` names every field of the JSON a run prints
-  in a `Result fields:` section, after the examples and notes and before the output and exit-code
-  lines; a command that writes files can also have a `Result fields of <file>:` section for each.
-  Each field is one line, `  name (type): meaning`, at a two-space indent:
+  `gmail-get-attachment-text`, `gmail-batch-fetch-window` and `gmail-create-draft` names every
+  field of the JSON a run prints in a `Result fields:` section, after the examples and notes and
+  before the output and exit-code lines. `gmail-batch-fetch-window`'s help also has a
+  `Result fields of <file>:` section for each file it writes (`messages/NNN.json`, `manifest.json`,
+  `window-metadata.json`). Each field is one line, `  name (type): meaning`, at a two-space indent:
   - `name[].field` names a field of an array's items, and `name.field` a field of an object;
   - the type is JSON kinds joined by ` or `, with `array of <kind>` for an array;
   - the meaning starts by saying when the field is present (`Always:`, or the condition) and says

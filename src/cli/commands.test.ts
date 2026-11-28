@@ -1449,6 +1449,67 @@ const unreadableMessage = { ...message, payload: { mimeType: 'multipart/mixed', 
   { partId: '1', mimeType: 'text/calendar', body: { attachmentId: 'calendar-7' } },
 ] } };
 
+// The runs of gmail-batch-fetch-window between them giving every field and kind: a window from
+// the watermark of a readable message with a named inline part, a message in no thread none of
+// whose deferred parts can be fetched and one of whose headers has no value, and a message Gmail
+// no longer has, its spam listing failing with a 404 and its trash listing with no status, and
+// in:anywhere returning a message no other listing holds; a window with an end and no
+// cross-check; and a window from the epoch holding a message Gmail gives a null date. Each run
+// writes into its own directory under dir.
+async function windowRuns(): Promise<Array<{ printed: unknown; out: string }>> {
+  // The watermark's second, as the window's after: bound counts it.
+  const second = Date.parse('2026-09-07T12:00:00Z') / 1000;
+  // A Gmail listing ids by query, failing a query whose listing is an error, and serving each
+  // message in messages, every other message and every deferred part failing with a 404.
+  const gmailFor = (listings: Record<string, string[] | Error>, messages: Record<string, unknown> = {}) => ({ users: {
+    getProfile: async () => ({ data: { emailAddress: 'me@example.com' } }),
+    messages: {
+      list: async ({ q }: { q: string }) => {
+        const listing = listings[q];
+        if (listing === undefined || listing instanceof Error) throw listing ?? new Error(`unexpected query ${q}`);
+        return { data: { messages: listing.map(id => ({ id })) } };
+      },
+      get: async ({ id }: { id: string }) => {
+        if (!(id in messages)) throw httpError(404);
+        return { data: messages[id] };
+      },
+      attachments: { get: async () => { throw httpError(404); } },
+    },
+  } }) as unknown as gmail_v1.Gmail;
+  const received = (id: string, at: number, payload: unknown, extra: Record<string, unknown> = {}) =>
+    ({ ...message, id, internalDate: String(at), snippet: `about ${id}`, payload, ...extra });
+  const open = gmailFor({
+    [`after:${second - 1} -in:spam -in:trash`]: ['readable', 'unreadable', 'gone'],
+    [`after:${second - 1} in:spam`]: httpError(404),
+    [`after:${second - 1} in:trash`]: new Error('listing lost'),
+    [`after:${second - 1} in:anywhere`]: ['readable', 'unreadable', 'gone', 'ghost'],
+  }, {
+    readable: received('readable', second * 1000 + 1000, { ...readableMessage.payload, parts: [
+      ...readableMessage.payload.parts,
+      { partId: '3', mimeType: 'text/csv', filename: 'totals.csv', body: { data: b64('a,b\n'), size: 4 } },
+    ] }),
+    unreadable: received('unreadable', second * 1000 + 2000, {
+      ...unreadableMessage.payload,
+      headers: [...unreadableMessage.payload.headers, { name: 'Subject', value: null }],
+    }, { threadId: null }),
+  });
+  const bounded = gmailFor({ [`after:${second - 1} before:${second + 86401} -in:spam -in:trash`]: [] });
+  const fromEpoch = gmailFor({ 'after:-1 -in:spam -in:trash': ['dateless'] }, {
+    dateless: received('dateless', 0, readableMessage.payload, { internalDate: null }),
+  });
+  const printed = [];
+  for (const { gmail, argv, out } of [
+    { gmail: open, argv: ['--watermark', '2026-09-07T12:00:00Z'], out: path.join(dir, 'open') },
+    { gmail: bounded, argv: ['--watermark', '2026-09-07T12:00:00Z', '--until', '2026-09-08T12:00:00Z', '--no-cross-check'], out: path.join(dir, 'bounded') },
+    { gmail: fromEpoch, argv: ['--watermark', '1970-01-01T00:00:00Z', '--no-cross-check'], out: path.join(dir, 'epoch') },
+  ]) {
+    const { deps, json } = harness(gmail);
+    await batchFetchWindowCommand(['--output-dir', out, ...argv], deps);
+    printed.push({ printed: json(), out });
+  }
+  return printed;
+}
+
 // Each command whose help has Result sections, with a run of the command in each case that
 // gives one of its optional fields, as every output of each section: what it prints under
 // "Result fields", and each file it writes under "Result fields of <file>".
@@ -1482,6 +1543,18 @@ const RESULT_OUTPUTS: Array<[string, () => Promise<Record<string, unknown[]>>]> 
     const runs = [harness(gmailWithLostParts(readableMessage)), harness(gmailWithLostParts(unreadableMessage))];
     for (const { deps } of runs) await getMessageCommand(['m1'], deps);
     return { 'Result fields': runs.map(({ json }) => json()) };
+  }],
+  ['gmail-batch-fetch-window', async () => {
+    const runs = await windowRuns();
+    const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const messageFiles = (out: string) => fs.readdirSync(path.join(out, 'messages'))
+      .filter(name => /^\d+\.json$/.test(name)).map(name => read(path.join(out, 'messages', name)));
+    return {
+      'Result fields': runs.map(run => run.printed),
+      'Result fields of messages/NNN.json': runs.flatMap(run => messageFiles(run.out)),
+      'Result fields of manifest.json': runs.map(run => read(path.join(run.out, 'manifest.json'))),
+      'Result fields of window-metadata.json': runs.map(run => read(path.join(run.out, 'window-metadata.json'))),
+    };
   }],
 ];
 

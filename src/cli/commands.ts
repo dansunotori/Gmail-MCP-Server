@@ -144,8 +144,9 @@ export const searchCommand: Command = async (argv, deps) => {
 // The alternatives field as gmail-get-message prints it and each window message file carries it.
 const ALTERNATIVES_HELP = 'alternatives [{partId, plain, html, error}] holds one item per multipart/alternative node, in MIME order, a nested node being an item of its own: partId is the node\'s MIME part identifier (the root node\'s is ""); plain is the text of its unnamed text/plain child and html the markup of its unnamed text/html child as delivered, each null when it has none, a child that is itself a container (multipart/related holding the HTML) giving the unnamed text/plain or text/html parts it holds directly, several of one type joined in MIME order; when such a part is deferred and cannot be fetched or decoded, plain or html is null and error gives the reason (body-part-fetch: <status>, or body-part-charset: <charset>), error being present only then. An unnamed HTML part outside the node is in no item; htmlBody joins it with the other HTML parts, or is null when one of them cannot be read. alternatives is [] when the message has none.';
 
-// The result fields of a message's HTML part, its plain part's failure, its
-// multipart/alternative nodes and its calendar part, as gmail-get-message prints them.
+// The result fields of a message's HTML part, its plain part's failure and its
+// multipart/alternative nodes, as gmail-get-message prints them and each window message file
+// carries them.
 const HTML_BODY_FIELDS: ResultField[] = [
     ['htmlBody', 'string or null', 'Always: the message\'s unnamed text/html body parts as delivered, joined in MIME order ("" for such a part with no data), also when body is the plain text; null when the message has no unnamed text/html part or one of them cannot be fetched or decoded. A named text/html part is an attachment and never in it.'],
     ['htmlBodyError', 'string', 'Only when an unnamed text/html body part cannot be fetched or decoded (htmlBody is then null): one reason per such part, joined by "; ", each body-part-fetch: <code> or body-part-charset: <charset>, <code> being the HTTP status, network error code or error name.'],
@@ -311,6 +312,55 @@ export const downloadAttachmentCommand: Command = async (argv, deps) => {
     await emitJson({ path: saved.path, size: saved.size, mimeType: saved.mimeType }, args.output, deps);
 };
 
+// The type and meaning of a written message's internalDate, the same in each file that carries it.
+const INTERNAL_DATE: [type: string, meaning: string] = ['string or null', "When Gmail gives it: Gmail's internalDate for the message, in milliseconds since the epoch, as Gmail gives it, which for mail Gmail received is when it accepted the message and for other mail can be the time its Date header gives; null when Gmail gives null, which only a window from a watermark at or before the epoch, without --until, keeps."];
+
+// The window summary gmail-batch-fetch-window prints and manifest.json carries.
+const WINDOW_SUMMARY_FIELDS: ResultField[] = [
+    ['checkedAt', 'string', 'Always: the ISO 8601 instant the summary was made: once every fetch and check is done, or for a truncated window once the listing shows it too large.'],
+    ['emailAddress', 'string', "Always: the signed-in account's address, as Gmail's profile gives it."],
+    ['watermark', 'string', 'Always: --watermark as given.'],
+    ['until', 'string', 'Only when --until is given: --until as given.'],
+    ['boundaryMs', 'number', 'Always: the watermark in milliseconds since the epoch.'],
+    ['query', 'string', 'Always: the Gmail query the window was listed with.'],
+    ['pages', 'number', 'Always: the number of pages of that listing.'],
+    ['listed', 'number', 'Always: the number of IDs that listing gives, with --until less those the command dates outside the window or cannot date.'],
+    ['maxMessages', 'number', 'Always: --max-messages, 2000 when not given.'],
+    ['listingComplete', 'boolean', 'Always: true; a window listing that does not complete fails the command instead.'],
+    ['truncated', 'boolean', 'Always: true when listed is more than maxMessages, so that no message is downloaded and messages/, manifest.json and window-metadata.json are left as they were; false otherwise.'],
+    ['inWindow', 'number', 'Always: the number of message files written; 0 when truncated.'],
+    ['belowBoundaryOrExcluded', 'number', 'Always: the number of downloaded messages left out for their date (before the watermark, or after --until) or for a SPAM or TRASH label; 0 when truncated.'],
+    ['failures', 'array of object', 'Always: one item per failure the run records: a messages.get given up on after its retries, a body or calendar part that cannot be fetched, decoded or parsed, a listing of the cross-check that does not complete, and a message of a bounded window whose date cannot be fetched or that Gmail gives without a usable date; [] when there is none.'],
+    ['failures[].id', 'string', 'Always: the message ID, or cross-check:<query> for a listing of the cross-check.'],
+    ['failures[].error', 'string', "Always: for messages.get and cross-check, the failure code: the error's code (a network code) when it has one, else its HTTP status, else the error's name; for body-part-fetch, body-part-fetch: <that code> or body-part-charset: <charset>; for calendar-part, calendar-part-fetch: <that code>, calendar-part-charset: <charset> or calendar-part: <reason>; no internalDate when Gmail gives a bounded window's message without a usable date."],
+    ['failures[].operation', 'string', 'Always: messages.get (a download or a date lookup), body-part-fetch (the fetch or decoding of a body part), calendar-part or cross-check.'],
+    ['failures[].status', 'number or string', 'Always: the HTTP status as a number when there is one; otherwise a string: the failure code error gives, unknown-charset for a part that cannot be decoded, unparseable for a calendar part that cannot be parsed, or no-internal-date for a message Gmail gives without a usable date.'],
+    ['failures[].attempts', 'number', 'Always: the Gmail calls made for the request the failure is about, for a listing those of its failed page, counted through to the response when Gmail gives a message without a usable date; 1 for a part that cannot be decoded or parsed.'],
+    ['crossCheck', 'object', 'Always: the cross-check of the window against spam, trash and in:anywhere.'],
+    ['crossCheck.status', 'string', 'Always: consistent (every listing of the check completed and unexplainedIds is empty), inconsistent (every listing completed and unexplainedIds is not empty), failed (a listing of the check did not complete) or skipped (--no-cross-check, or a truncated window).'],
+    ['crossCheck.consistent', 'boolean', 'Always: true exactly when status is consistent.'],
+    ['crossCheck.complete', 'boolean', 'Always: true when every listing of the check completed; false when one did not or the check was skipped.'],
+    ['crossCheck.unexplainedIds', 'array of string', 'Always: the IDs the in:anywhere listing gives that neither the window nor the spam or trash listing holds, with --until after IDs dated outside the window are dropped from those listings; [] when skipped. A listing that fails on a later page keeps the IDs of its earlier pages, and one whose response cannot be read gives none.'],
+    ['crossCheck.errors', 'array of object', 'Always: one item per listing of the check that did not complete; [] when there is none.'],
+    ['crossCheck.errors[].query', 'string', 'Always: the query of the listing.'],
+    ['crossCheck.errors[].page', 'number', "Only when one of the listing's page requests failed: the number of that page, counting from 1."],
+    ['crossCheck.errors[].status', 'number or string', 'Always: the HTTP status as a number when there is one, otherwise the failure code as a string, as for failures[].error.'],
+    ['crossCheck.errors[].attempts', 'number', 'Always: the Gmail calls made for the failed page request; 1 when the listing failed otherwise.'],
+    ['crossCheck.counts', 'object', 'Only when the check ran (status is not skipped): the number of IDs in the window and in each listing of the check, with --until after IDs dated outside the window are dropped.'],
+    ['crossCheck.counts.window', 'number', 'Always in counts: the IDs of the window.'],
+    ['crossCheck.counts.spam', 'number', 'Always in counts: the IDs of the spam listing.'],
+    ['crossCheck.counts.trash', 'number', 'Always in counts: the IDs of the trash listing.'],
+    ['crossCheck.counts.anywhere', 'number', 'Always in counts: the IDs of the in:anywhere listing.'],
+    ['crossCheck.window', 'number', 'Only when the check ran: counts.window.'],
+    ['crossCheck.spam', 'number', 'Only when the check ran: counts.spam.'],
+    ['crossCheck.trash', 'number', 'Only when the check ran: counts.trash.'],
+    ['crossCheck.anywhere', 'number', 'Only when the check ran: counts.anywhere.'],
+];
+
+// A message header as a written file carries it.
+const headerField = (name: string, header: string): ResultField =>
+    [name, 'string', `Always: the message's first ${header} header, matched without regard to case; "" when it has none or Gmail gives it no value.`];
+
 const BATCH_FETCH_WINDOW: CommandSpec = {
     name: 'gmail-batch-fetch-window',
     tool: 'batch_fetch_window',
@@ -358,6 +408,64 @@ const BATCH_FETCH_WINDOW: CommandSpec = {
         },
         ...commonFlags('gmail-batch-fetch-window', 'gmail-batch-fetch-window --watermark 2026-09-01T00:00:00Z --output-dir /tmp/inbox-window --output result.json'),
     },
+    result: [
+        { fields: [
+            ['status', 'string', 'Always: truncated when the window is truncated; otherwise incomplete when failures is not empty or crossCheck.status is inconsistent or failed, and ok when neither.'],
+            ...WINDOW_SUMMARY_FIELDS,
+            ['triage', 'array of string', 'Always: one line per message file, in file order, "<file> | <From> | <Subject> | <Date header> | <n> att"; [] when truncated.'],
+        ] },
+        { file: 'messages/NNN.json', fields: [
+            ['id', 'string', "Always: the message's Gmail ID as the window listing gives it."],
+            ['threadId', 'string or null', 'When Gmail gives it: the Gmail thread ID; null when Gmail gives null.'],
+            ['internalDate', ...INTERNAL_DATE],
+            ['labelIds', 'array of string', "Always: the message's Gmail label IDs; [] when Gmail gives none."],
+            headerField('from', 'From'),
+            headerField('to', 'To'),
+            headerField('cc', 'Cc'),
+            headerField('subject', 'Subject'),
+            headerField('dateHeader', 'Date'),
+            ['messageIdHeader', 'string or null', 'Always: the message\'s first Message-ID header, matched without regard to case ("" when Gmail gives it no value); null when the message has none.'],
+            ['snippet', 'string', 'Always: the snippet Gmail gives; "" when it gives none.'],
+            ['attachments', 'array of object', 'Always: one item per part Gmail delivers by attachment ID, except an unnamed text/plain or text/html part, which is body text, and per named part Gmail delivers inline with data, in MIME order; [] when there is none.'],
+            ['attachments[].filename', 'string', 'Always: the part\'s filename; "" when it has none.'],
+            ['attachments[].mimeType', 'string', 'Always: the part\'s MIME type; "" when it has none.'],
+            ['attachments[].size', 'number', "Always: the part's size in bytes as Gmail reports it; 0 when Gmail reports none."],
+            ['attachments[].attachmentId', 'string', 'Only for a part Gmail delivers by attachment ID: that ID.'],
+            ['attachments[].inlineBase64', 'string', 'Only for a named part Gmail delivers inline: its data, base64url-encoded as Gmail gives it.'],
+            ['body', 'string', 'Always: chosen from the body text that could be read, a part that cannot be fetched or decoded being left out (plainBodyError or htmlBodyError then names it): the plain text with the whitespace around it trimmed, except the HTML converted to text when the plain text is empty, only whitespace or a stub and the HTML is not only whitespace; "" when no body text can be read.'],
+            ['bodySource', 'string', 'Always: html when the plain text is empty or only whitespace and the HTML is not, html-over-stub when the plain text is a stub and the HTML is not only whitespace, and text otherwise, also when no body text can be read.'],
+            ...HTML_BODY_FIELDS,
+            ...ALTERNATIVES_FIELDS,
+            PLAIN_BODY_ERROR_FIELD,
+            ...CALENDAR_FIELDS,
+        ] },
+        { file: 'manifest.json', fields: [
+            ...WINDOW_SUMMARY_FIELDS,
+            ['messages', 'array of object', 'Always: one item per message file, in file order; [] when there is none.'],
+            ['messages[].file', 'string', 'Always: the path of the message file, --output-dir joined with messages/NNN.json.'],
+            ['messages[].id', 'string', "Always: the message file's id."],
+            ['messages[].internalDate', ...INTERNAL_DATE],
+            ['messages[].labelIds', 'array of string', "Always: the message file's labelIds."],
+            headerField('messages[].from', 'From'),
+            headerField('messages[].subject', 'Subject'),
+            headerField('messages[].dateHeader', 'Date'),
+            ['messages[].messageIdHeader', 'string or null', "Always: the message file's messageIdHeader; null when the message has no Message-ID header."],
+            ['messages[].attachments', 'number', "Always: the number of items in the message file's attachments."],
+        ] },
+        { file: 'window-metadata.json', fields: [
+            ['checkedAt', 'string', "Always: manifest.json's checkedAt."],
+            ['emailAddress', 'string', "Always: the signed-in account's address, as Gmail's profile gives it."],
+            ['watermark', 'string', 'Always: --watermark as given.'],
+            ['boundaryMs', 'number', 'Always: the watermark in milliseconds since the epoch.'],
+            ['messages', 'array of object', 'Always: one item per message file, in file order; [] when there is none.'],
+            ['messages[].id', 'string', "Always: the message file's id."],
+            ['messages[].internalDate', ...INTERNAL_DATE],
+            ['messages[].labelIds', 'array of string', "Always: the message file's labelIds."],
+            ['messages[].headers', 'array of object', "Always: every From, To, Subject and Date header of the message, matched without regard to case, in the order and with the names Gmail gives; [] when it has none of them."],
+            ['messages[].headers[].name', 'string', "Always: the header's name as Gmail gives it."],
+            ['messages[].headers[].value', 'string or null', "When Gmail gives it: the header's value; null when Gmail gives null."],
+        ] },
+    ],
 };
 
 export const batchFetchWindowCommand: Command = async (argv, deps) => {
