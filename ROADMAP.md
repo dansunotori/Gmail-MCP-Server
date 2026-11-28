@@ -59,20 +59,3 @@ Have the existing field check use the same row and section lookup. Test it on th
 - a complete decoy command table and a decoy section inside fenced examples, which must not count.
 
 Assert only that a gap names the command and heading.
-
-## 46. npm run help:fields prints a command's Result fields sections as JSON, parsed by the same reader the help test uses
-
-A consumer that confirms a field from an installed CLI's help has to parse the `Result fields` sections itself. Move `resultSections` from `src/cli/commands.test.ts` into `src/cli/common.ts` beside `renderHelp` as an exported `readResultSections`, joining a wrapped meaning's continuation lines with a space, and use it from the test. Then add `scripts/help-fields.mjs`, run as `npm run --silent help:fields -- <command> [<field>]`; `--silent` keeps npm's banner off the JSON on stdout. It imports `COMMANDS` and the reader from the build, so it needs `dist` as the linked CLIs do. It behaves like this:
-- it refuses with exit 2, before running anything, a name that is not in `COMMANDS`, so it never runs `gmail-mcp`;
-- otherwise it runs the command's `--help` and prints `{section: {field: {type, meaning}}}`;
-- with `<field>` it prints that field's entries in every section that has it, and exits 1 naming each section it read when none has it.
-
-Describe it in `AGENTS.md`, the README and the CLI spec.
-
-Its test runs the documented invocation on a fresh build, since `npm run verify` tests before it builds. A `PATH` directory holds commands that run the build, and a `gmail-mcp` that answers `--help` with a `Result fields:` section and exits 0, so a run of it would print JSON and exit 0. The test asserts through exit status, stdout and stderr only, with expected values given as literals:
-- `gmail-get-message`'s `attachments[].id` is found, with its type and whole meaning;
-- `attachmentId` is not, and both of its section names are in the diagnostic;
-- `messages[].id` is returned from both the `manifest.json` and `window-metadata.json` sections of `gmail-batch-fetch-window`;
-- the set of sections, compared without depending on key order;
-- `gmail-mcp` is refused with exit 2, empty stdout and its name in the diagnostic;
-- the run works where npm is `npm.cmd` and shebangs are not honoured.

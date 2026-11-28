@@ -39,7 +39,14 @@ This document is self-contained and the output contracts below are the requireme
   A wrapped meaning continues on lines indented six spaces, which name no field, and a blank line
   ends the section. The sections come from the `result` entry of the command's spec
   (`src/cli/commands.ts`); `renderHelp` (`src/cli/common.ts`) adds the `--auth` section to every
-  command that has one.
+  command that has one. `readResultSections` (`src/cli/common.ts`) reads the sections back from a
+  help text, each named by its heading without the colon, a wrapped meaning's continuation lines
+  joined to it with a space; `src/cli/commands.test.ts` and `npm run --silent help:fields --
+  <command> [<field>]` (`scripts/help-fields.mjs`) both use it. The script imports `COMMANDS` and
+  the reader from `dist`, refuses with exit 2, before running anything, a name `COMMANDS` does not
+  hold, runs the build's `dist/cli/<command>.js --help` with node, and prints `{section: {field: {type, meaning}}}`, or with
+  `<field>` `{section: {type, meaning}}` for each section that has it, exiting 1 and naming each
+  section it read when none does.
 - Same semantics as the MCP tool: the CLI calls the same core function the server calls, so the
   Gmail calls, defaults, guards and retry policy cannot drift apart.
 - Reuse the existing OAuth machinery: `~/.gmail-mcp/gcp-oauth.keys.json` +
@@ -407,6 +414,10 @@ Never print tokens or full request headers to stderr.
   name the same commands with the same MCP tools, and both texts count them as `COMMANDS` does.
 - `scripts/install-cli.test.ts`: links are created, own links replaced, and a foreign link, a
   regular file or a missing build left alone and reported.
+- `scripts/help-fields.test.ts`: `npm run --silent help:fields` on a build the test makes, with a
+  `gmail-get-message`, a `gmail-batch-fetch-window` and a `gmail-mcp` on `PATH` that would each
+  print a decoy section: a field with its whole meaning, a field in two sections, every section, a
+  field no section has with the sections named, and `gmail-mcp` refused.
 - The full vitest suite must pass.
 - Live: `npm run window:compare -- <output-dir> [--limit N]` (`scripts/window-compare.mjs`) runs
   `gmail-get-message` for each message file a `gmail-batch-fetch-window` run wrote under

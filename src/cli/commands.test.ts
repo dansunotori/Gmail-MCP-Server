@@ -30,7 +30,7 @@ import {
   searchCommand,
   type CliDeps,
 } from './commands.js';
-import { HELP_WIDTH, ScopeError, UsageError, mapErrorToExitCode, parseCliArgs, runCli } from './common.js';
+import { HELP_WIDTH, ScopeError, UsageError, mapErrorToExitCode, parseCliArgs, readResultSections, runCli } from './common.js';
 
 const b64 = (value: string) => Buffer.from(value, 'utf8').toString('base64');
 
@@ -1319,25 +1319,8 @@ describe('gmail-download-email', () => {
   });
 });
 
-// The sections of a help text a consumer reads result fields from: each heading that starts
-// with "Result" and ends with ":", with its field lines, "  name (type): meaning", up to the
-// next blank line. A wrapped meaning continues on lines indented further, which name no field.
-function resultSections(help: string): Map<string, Map<string, { type: string; meaning: string }>> {
-  const sections = new Map<string, Map<string, { type: string; meaning: string }>>();
-  let current: Map<string, { type: string; meaning: string }> | undefined;
-  for (const line of help.split('\n')) {
-    if (/^Result.*:$/.test(line)) {
-      current = new Map();
-      sections.set(line.slice(0, -1), current);
-    } else if (line === '') {
-      current = undefined;
-    } else {
-      const field = /^ {2}(\S+) \(([^)]+)\): (.*)$/.exec(line);
-      if (current && field) current.set(field[1], { type: field[2], meaning: field[3] });
-    }
-  }
-  return sections;
-}
+// The sections of a help text a consumer reads result fields from, read as help:fields reads them.
+const resultSections = readResultSections;
 
 // The objects in a value that hold a field path's last field: the value itself for a top-level
 // field, the items of an array for a step that ends in [].

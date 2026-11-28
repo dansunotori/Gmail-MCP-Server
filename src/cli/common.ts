@@ -343,6 +343,41 @@ export function renderHelp(spec: CommandSpec): string {
     return lines.join('\n') + '\n';
 }
 
+// One field of a Result fields section as a help text gives it.
+export interface HelpField {
+    type: string;
+    meaning: string;
+}
+
+// The Result fields sections of a help text as a consumer reads them: each heading line that starts
+// with "Result" and ends with ":", named without the colon, holds the field lines that follow it up
+// to the next blank line, each "  name (type): meaning", a wrapped meaning's continuation lines,
+// indented further, joined to it with a space.
+export function readResultSections(help: string): Map<string, Map<string, HelpField>> {
+    const sections = new Map<string, Map<string, HelpField>>();
+    let current: Map<string, HelpField> | undefined;
+    let last: HelpField | undefined;
+    for (const line of help.split('\n')) {
+        if (/^Result.*:$/.test(line)) {
+            current = new Map();
+            last = undefined;
+            sections.set(line.slice(0, -1), current);
+        } else if (line === '') {
+            current = undefined;
+            last = undefined;
+        } else if (current !== undefined) {
+            const field = /^ {2}(\S+) \(([^)]+)\): (.*)$/.exec(line);
+            if (field) {
+                last = { type: field[2], meaning: field[3] };
+                current.set(field[1], last);
+            } else if (last !== undefined && /^ {3,}\S/.test(line)) {
+                last.meaning += ` ${line.trim()}`;
+            }
+        }
+    }
+    return sections;
+}
+
 export function parseOptions(spec: CommandSpec): ParseOptions {
     return Object.fromEntries(Object.entries(spec.flags).map(([flag, entry]) =>
         [flag, {
