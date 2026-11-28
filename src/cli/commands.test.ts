@@ -1554,6 +1554,7 @@ const RESULT_OUTPUTS: Array<[string, () => Promise<Record<string, unknown[]>>]> 
       'Result fields of messages/NNN.json': runs.flatMap(run => messageFiles(run.out)),
       'Result fields of manifest.json': runs.map(run => read(path.join(run.out, 'manifest.json'))),
       'Result fields of window-metadata.json': runs.map(run => read(path.join(run.out, 'window-metadata.json'))),
+      'Result fields of messages/.batch-fetch-window': runs.map(run => read(path.join(run.out, 'messages', '.batch-fetch-window'))),
     };
   }],
 ];
@@ -1561,8 +1562,12 @@ const RESULT_OUTPUTS: Array<[string, () => Promise<Record<string, unknown[]>>]> 
 // The get-attachment-text runs fork real extraction workers, so they get the worker's own limit.
 describe('the Result fields sections of --help', { timeout: EXTRACTION_TIMEOUT_MS }, () => {
   it.each(RESULT_OUTPUTS)('%s names every field of its output with each type it gives, and no field it never gives', async (name, outputs) => {
+    const command = COMMANDS.find(candidate => candidate.name === name)!;
     const { deps, out } = harness();
-    await COMMANDS.find(command => command.name === name)!.run(['--help'], deps);
-    expect(resultMismatches(resultSections(out.join('')), await outputs())).toEqual([]);
+    await command.run(['--help'], deps);
+    const signedIn = harness();
+    await command.run(['--auth'], signedIn.deps);
+    const given = { ...await outputs(), 'Result fields of --auth': [signedIn.json()] };
+    expect(resultMismatches(resultSections(out.join('')), given)).toEqual([]);
   });
 });

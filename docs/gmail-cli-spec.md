@@ -29,7 +29,8 @@ This document is self-contained and the output contracts below are the requireme
   field of the JSON a run prints in a `Result fields:` section, after the examples and notes and
   before the output and exit-code lines. `gmail-batch-fetch-window`'s help also has a
   `Result fields of <file>:` section for each file it writes (`messages/NNN.json`, `manifest.json`,
-  `window-metadata.json`). Each field is one line, `  name (type): meaning`, at a two-space indent:
+  `messages/.batch-fetch-window`, `window-metadata.json`), and each of these commands ends with a
+  `Result fields of --auth:` section for the JSON `--auth` prints. Each field is one line, `  name (type): meaning`, at a two-space indent:
   - `name[].field` names a field of an array's items, and `name.field` a field of an object;
   - the type is JSON kinds joined by ` or `, with `array of <kind>` for an array;
   - the meaning starts by saying when the field is present (`Always:`, or the condition) and says
@@ -37,7 +38,8 @@ This document is self-contained and the output contracts below are the requireme
 
   A wrapped meaning continues on lines indented six spaces, which name no field, and a blank line
   ends the section. The sections come from the `result` entry of the command's spec
-  (`src/cli/commands.ts`). They cover a run's output, not `--auth`'s `{authenticated, scopes}`.
+  (`src/cli/commands.ts`); `renderHelp` (`src/cli/common.ts`) adds the `--auth` section to every
+  command that has one.
 - Same semantics as the MCP tool: the CLI calls the same core function the server calls, so the
   Gmail calls, defaults, guards and retry policy cannot drift apart.
 - Reuse the existing OAuth machinery: `~/.gmail-mcp/gcp-oauth.keys.json` +

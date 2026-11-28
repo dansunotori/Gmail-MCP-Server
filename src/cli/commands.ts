@@ -414,7 +414,7 @@ const BATCH_FETCH_WINDOW: CommandSpec = {
             ...WINDOW_SUMMARY_FIELDS,
             ['triage', 'array of string', 'Always: one line per message file, in file order, "<file> | <From> | <Subject> | <Date header> | <n> att"; [] when truncated.'],
         ] },
-        { file: 'messages/NNN.json', fields: [
+        { of: 'messages/NNN.json', fields: [
             ['id', 'string', "Always: the message's Gmail ID as the window listing gives it."],
             ['threadId', 'string or null', 'When Gmail gives it: the Gmail thread ID; null when Gmail gives null.'],
             ['internalDate', ...INTERNAL_DATE],
@@ -439,7 +439,7 @@ const BATCH_FETCH_WINDOW: CommandSpec = {
             PLAIN_BODY_ERROR_FIELD,
             ...CALENDAR_FIELDS,
         ] },
-        { file: 'manifest.json', fields: [
+        { of: 'manifest.json', fields: [
             ...WINDOW_SUMMARY_FIELDS,
             ['messages', 'array of object', 'Always: one item per message file, in file order; [] when there is none.'],
             ['messages[].file', 'string', 'Always: the path of the message file, --output-dir joined with messages/NNN.json.'],
@@ -452,7 +452,10 @@ const BATCH_FETCH_WINDOW: CommandSpec = {
             ['messages[].messageIdHeader', 'string or null', "Always: the message file's messageIdHeader; null when the message has no Message-ID header."],
             ['messages[].attachments', 'number', "Always: the number of items in the message file's attachments."],
         ] },
-        { file: 'window-metadata.json', fields: [
+        { of: 'messages/.batch-fetch-window', fields: [
+            ['tool', 'string', 'Always: batch_fetch_window. The file marks messages/ as written by this command, so a later run may delete and recreate it.'],
+        ] },
+        { of: 'window-metadata.json', fields: [
             ['checkedAt', 'string', "Always: manifest.json's checkedAt."],
             ['emailAddress', 'string', "Always: the signed-in account's address, as Gmail's profile gives it."],
             ['watermark', 'string', 'Always: --watermark as given.'],

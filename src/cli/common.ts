@@ -212,12 +212,18 @@ export interface FlagSpec {
 // command writes it) and when it is null.
 export type ResultField = [name: string, type: string, meaning: string];
 
-// The fields of the JSON a command prints, or, with file, of a file it writes, which help lists
-// under "Result fields:" or "Result fields of <file>:".
+// The fields of the JSON a run of the command prints, or, with of, of what of names (a file the
+// command writes, or --auth), which help lists under "Result fields:" or "Result fields of <of>:".
 export interface ResultSection {
-    file?: string;
+    of?: string;
     fields: ResultField[];
 }
+
+// The JSON every command prints for --auth, listed after the command's own result sections.
+const AUTH_RESULT: ResultSection = { of: '--auth', fields: [
+    ['authenticated', 'boolean', 'Always: true; a sign-in that fails exits non-zero with nothing on stdout.'],
+    ['scopes', 'array of string', 'Always: the scopes the sign-in requested: those the saved credentials record, or the default scopes when they record none. Google can grant fewer, and this list does not say which it granted.'],
+] };
 
 export interface CommandSpec {
     name: string;
@@ -318,9 +324,9 @@ export function renderHelp(spec: CommandSpec): string {
     }
     // One line per field at a two-space indent, a wrapped meaning continuing at six, so a line
     // that opens "  name (type): " always starts a field.
-    for (const section of spec.result ?? []) {
+    for (const section of spec.result === undefined ? [] : [...spec.result, AUTH_RESULT]) {
         lines.push(
-            section.file === undefined ? 'Result fields:' : `Result fields of ${section.file}:`,
+            section.of === undefined ? 'Result fields:' : `Result fields of ${section.of}:`,
             ...section.fields.flatMap(([name, type, meaning]) => wrap(`${name} (${type}): ${meaning}`, '  ', '      ')),
             '',
         );
