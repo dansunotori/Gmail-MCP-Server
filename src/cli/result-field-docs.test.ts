@@ -1,9 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { fromMarkdown } from 'mdast-util-from-markdown';
-import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
-import { gfmTable } from 'micromark-extension-gfm-table';
+import type { Nodes, Root } from 'mdast';
+import { toString } from 'mdast-util-to-string';
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
+import { SKIP, visit } from 'unist-util-visit';
 import { describe, expect, it } from 'vitest';
 import { getToolByName } from '../tools.js';
 import { COMMANDS } from './commands.js';
@@ -29,46 +32,64 @@ const EMITTED: Record<string, string[]> = {
   'gmail-batch-fetch-window': ['htmlBody', 'htmlBodyError', 'plainBodyError', 'calendarMethod', 'calendarReply'],
 };
 
-// The documents are read as CommonMark with GFM tables, parsed by mdast-util-from-markdown, and
-// then cut to what a reader sees: raw HTML, comments included, is dropped, and each table row is
-// cut to its header's cell count, as GFM drops the cells past it. So a fenced or indented code
-// block, closed or running to the end of the document, holds no row, section or heading; a table
-// counts only with its delimiter row; and a heading's closing run of # goes only where CommonMark
-// drops it.
-type MdNode = { type: string; value?: string; depth?: number; children?: MdNode[] };
-function shown(node: MdNode): MdNode {
-  const children = node.children?.filter(child => child.type !== 'html').map(shown);
-  if (children === undefined) return node;
-  if (node.type !== 'table') return { ...node, children };
-  const width = children[0]?.children?.length ?? 0;
-  return { ...node, children: children.map(row => ({ ...row, children: row.children?.slice(0, width) })) };
+// The documents are parsed as GitHub renders them, by unified with remark-parse and remark-gfm, so a
+// fenced or indented code block, closed or running to the end of the document, holds no row,
+// section or heading, a table counts only with its delimiter row, and a heading's closing run of #
+// goes only where CommonMark drops it. The tree is then cut to what a reader sees in a row or
+// section: raw HTML, comments included, is dropped, and so is a footnote definition, which GitHub
+// shows apart from the text or not at all; each table row is cut to its header's cell count, as GFM
+// drops the cells past it; a footnote reference, which renders as a marker, and a hard break and a
+// line ending inside a code span, which render as a space, become a space.
+function parse(markdown: string): Root {
+  const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown);
+  visit(tree, (node, index, parent) => {
+    if (node.type !== 'html' && node.type !== 'footnoteDefinition') return undefined;
+    parent?.children.splice(index ?? 0, 1);
+    return [SKIP, index];
+  });
+  visit(tree, node => {
+    if (node.type === 'break' || node.type === 'footnoteReference') Object.assign(node, { type: 'text', value: ' ' });
+  });
+  visit(tree, 'inlineCode', node => {
+    node.value = node.value.replace(/\r\n?|\n/g, ' ');
+  });
+  visit(tree, 'table', table => {
+    const width = table.children[0]?.children.length ?? 0;
+    for (const row of table.children) row.children.splice(width);
+  });
+  return tree;
 }
-const parse = (markdown: string): MdNode => shown(fromMarkdown(markdown, { extensions: [gfmTable()], mdastExtensions: [gfmTableFromMarkdown()] }));
 
-// A node and every node inside it, code blocks left out.
-const readable = (node: MdNode): MdNode[] => (node.type === 'code' ? [] : [node, ...(node.children ?? []).flatMap(readable)]);
-// A code span's content as CommonMark renders it, a line ending (CRLF, LF or CR) read as a space;
-// the parser keeps the line ending in the value.
-const spanText = (node: MdNode) => (node.value ?? '').replace(/\r\n?|\n/g, ' ');
-const codeSpans = (nodes: MdNode[]) => nodes.flatMap(readable).filter(node => node.type === 'inlineCode').map(spanText);
-// The text of one inline run, its pieces joined as they render, with nothing between them across
-// emphasis and code spans and a space for a hard line break: the name a heading or cell gives, or
-// the words of a paragraph.
-const inline = (node: MdNode): string => {
-  if (node.type === 'text' || node.type === 'inlineCode') return node.value ?? '';
-  return node.type === 'break' ? ' ' : (node.children ?? []).map(inline).join('');
-};
+// The text of a node as mdast-util-to-string gives it, an image's alt text left out, since a reader
+// sees the image.
+const textOf = (node: Nodes) => toString(node, { includeImageAlt: false });
+
+// The content of each code span in nodes.
+function codeSpans(nodes: Nodes[]): string[] {
+  const spans: string[] = [];
+  for (const node of nodes) visit(node, 'inlineCode', span => void spans.push(span.value));
+  return spans;
+}
+
 // The text of nodes for the field check: each paragraph, heading, table cell and code block on its
-// own, joined by spaces; code blocks are included, as a JSON example in a section names fields to a
-// reader too.
-const RUNS = new Set(['paragraph', 'heading', 'tableCell']);
-const blockTexts = (node: MdNode): string[] =>
-  node.type === 'code' ? [node.value ?? ''] : RUNS.has(node.type) ? [inline(node)] : (node.children ?? []).flatMap(blockTexts);
-const fieldText = (nodes: MdNode[]) => nodes.flatMap(blockTexts).join(' ');
+// own, as mdast-util-to-string gives it, joined by spaces; code blocks are included, as a JSON
+// example in a section names fields to a reader too.
+const RUNS = new Set(['paragraph', 'heading', 'tableCell', 'code']);
+function fieldText(nodes: Nodes[]): string {
+  const runs: string[] = [];
+  for (const node of nodes) {
+    visit(node, child => {
+      if (!RUNS.has(child.type)) return undefined;
+      runs.push(textOf(child));
+      return SKIP;
+    });
+  }
+  return runs.join(' ');
+}
 
 // A command one document documents: the name its row's first cell or its section's heading gives,
 // and the nodes of the row's cells or of the section.
-type Entry = { name: string; nodes: MdNode[] };
+type Entry = { name: string; nodes: Nodes[] };
 
 const COMMAND_TABLE_HEADER = ['Command', 'MCP tool', 'Prints'];
 
@@ -76,14 +97,16 @@ const COMMAND_TABLE_HEADER = ['Command', 'MCP tool', 'Prints'];
 // and Prints: each body row whose first cell opens with a code span, space before it aside, named by
 // the span's first word. Every row is returned, a command's second row included.
 function readmeRows(readme: string): Entry[] {
-  const isCommandTable = (node: MdNode) =>
-    node.type === 'table' && (node.children?.[0]?.children ?? []).map(cell => inline(cell).trim()).join('\n') === COMMAND_TABLE_HEADER.join('\n');
-  return readable(parse(readme)).filter(isCommandTable).flatMap(table => (table.children ?? []).slice(1).flatMap(row => {
-    const cells = row.children ?? [];
-    const opening = cells[0]?.children?.find(child => !(child.type === 'text' && (child.value ?? '').trim() === ''));
-    if (opening?.type !== 'inlineCode') return [];
-    return [{ name: (opening.value ?? '').trim().split(/\s+/)[0], nodes: cells }];
-  }));
+  const rows: Entry[] = [];
+  visit(parse(readme), 'table', table => {
+    const [header, ...body] = table.children;
+    if ((header?.children ?? []).map(cell => textOf(cell).trim()).join('\n') !== COMMAND_TABLE_HEADER.join('\n')) return;
+    for (const row of body) {
+      const opening = row.children[0]?.children.find(child => !(child.type === 'text' && child.value.trim() === ''));
+      if (opening?.type === 'inlineCode') rows.push({ name: opening.value.trim().split(/\s+/)[0], nodes: row.children });
+    }
+  });
+  return rows;
 }
 
 // Each command section of the CLI spec: a top-level level-three heading whose text is one word, a
@@ -91,10 +114,10 @@ function readmeRows(readme: string): Entry[] {
 // level three or above. A heading of several words, or of none, opens no command section, though it
 // ends the one before. Every section is returned, a command's second section included.
 function specSections(spec: string): Entry[] {
-  const top: MdNode[] = parse(spec).children ?? [];
-  const isBoundary = (node: MdNode) => node.type === 'heading' && (node.depth ?? 0) <= 3;
+  const top = parse(spec).children;
+  const isBoundary = (node: Nodes) => node.type === 'heading' && node.depth <= 3;
   return top.flatMap((heading, i) => {
-    const name = inline(heading).trim();
+    const name = textOf(heading).trim();
     if (heading.type !== 'heading' || heading.depth !== 3 || !/^\S+$/.test(name)) return [];
     const end = top.findIndex((node, j) => j > i && isBoundary(node));
     return [{ name, nodes: top.slice(i + 1, end === -1 ? undefined : end) }];
@@ -140,7 +163,7 @@ function missing(readme: string, spec: string): FieldGap[] {
 // The Result fields headings a README row or spec section names: each code span whose whole
 // content is a heading.
 const RESULT_HEADING = /^Result fields(?: of .+)?:$/;
-const namedHeadings = (nodes: MdNode[]) => new Set(codeSpans(nodes).filter(span => RESULT_HEADING.test(span)));
+const namedHeadings = (nodes: Nodes[]) => new Set(codeSpans(nodes).filter(span => RESULT_HEADING.test(span)));
 
 type HeadingGap = { command: string; heading: string; place: 'README row' | 'spec section'; problem: 'not named' | 'not in its help' | 'no such command' };
 
@@ -251,6 +274,9 @@ describe("each command's README row and spec section name the Result fields head
 
   it('rejects a heading left out, shown as code, spaced differently or stale in a second row or section, and one named for a command whose help prints none or that does not exist', () => {
     expect(gapsIn(DOC_README, edit(DOC_SPEC, AUTH_SPAN, 'the --auth output'))).toEqual([`tool-a: ${AUTH}`]);
+    const footnoted = edit(edit(DOC_SPEC, AUTH_SPAN, 'the --auth output[^a]'), '### tool-b', `[^a]: ${AUTH_SPAN}\n\n### tool-b`);
+    expect(gapsIn(DOC_README, footnoted)).toEqual([`tool-a: ${AUTH}`]);
+    expect(gapsIn(DOC_README, edit(DOC_SPEC, A_HEADING, '### ![tool-a](badge.svg)'))).toEqual(pairs(...UNNAMED));
     expect(gapsIn(edit(DOC_README, AUTH_SPAN, '`` `Result fields of --auth:` ``'), DOC_SPEC)).toEqual([`tool-a: ${AUTH}`]);
     expect(gapsIn(DOC_README, edit(DOC_SPEC, AUTH_SPAN, '`Result fields of  --auth:`'))).toEqual(pairs(`tool-a: ${AUTH}`, 'tool-a: Result fields of  --auth:'));
     const stale = pairs(`tool-a: ${AUTH}`, `tool-a: ${STALE}`);
@@ -311,6 +337,13 @@ describe('the optional result fields are documented wherever each command is', (
     expect(fieldsIn(edit(DOC_README, FIELD_SPAN, '`{id}`, html**Body**'), DOC_SPEC)).toEqual([]);
     expect(fieldsIn(edit(DOC_README, FIELD_SPAN, '`{id}`, htmlBody**Error**'), DOC_SPEC)).toEqual([ROW_GAP]);
     expect(fieldsIn(DOC_README, edit(DOC_SPEC, FIELD_SPAN, '`{id}`, html\\\nBody'))).toEqual([SECTION_GAP]);
+  });
+
+  it('reads no field from an image, a footnote definition, or across a footnote reference', () => {
+    expect(fieldsIn(edit(DOC_README, FIELD_SPAN, '`{id}` ![htmlBody](badge.svg)'), DOC_SPEC)).toEqual([ROW_GAP]);
+    const footnoted = (body: string, definition: string) => edit(edit(DOC_SPEC, FIELD_SPAN, body), '### tool-b', `${definition}\n\n### tool-b`);
+    expect(fieldsIn(DOC_README, footnoted('`{id}`[^n]', '[^n]: htmlBody'))).toEqual([SECTION_GAP]);
+    expect(fieldsIn(DOC_README, footnoted('html[^n]Body', '[^n]: a note'))).toEqual([SECTION_GAP]);
   });
 
   it('reads a field named only in a code example of a section', () => {

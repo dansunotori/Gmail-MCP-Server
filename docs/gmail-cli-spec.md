@@ -419,8 +419,10 @@ Never print tokens or full request headers to stderr.
   its help, its MCP tool's description, its README row and its section here; and each command's
   README row and section here name, each as a code span, exactly the `Result fields` headings its
   help prints, none for a command without them or a name that is no command, every row and section
-  of a command checked. The documents are parsed as CommonMark with GFM tables; raw HTML, comments
-  included, is dropped and each table row is cut to its header's cell count. A row is a body row of
+  of a command checked. The documents are parsed as GitHub renders them, by unified with
+  `remark-parse` and `remark-gfm`, and read with `mdast-util-to-string` and `unist-util-visit`; raw
+  HTML, comments included, and footnote definitions are dropped, an image's alt text is not read,
+  a footnote reference reads as a space, and each table row is cut to its header's cell count. A row is a body row of
   a table headed `Command | MCP tool | Prints` whose first cell opens with a code span naming the
   command; a section runs from a top-level `###` heading of one word to the next heading of level
   three or above; a heading is named by a code span whose content is the heading, outside code
