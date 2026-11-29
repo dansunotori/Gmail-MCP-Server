@@ -48,7 +48,6 @@ export interface ExtractedParts {
   text: string;
   html: string;
   attachments: MessageAttachment[];
-  deferredBodies: DeferredBody[];
 }
 
 export interface BodyFailure {
@@ -127,11 +126,12 @@ export function bodySourceOf(text: string, html: string): BodySource {
 // text format (download_email's txt and json) convert it to text.
 export type HtmlOnlyRule = 'keep-html' | 'convert-html';
 
-// The body every tool that returns one chooses, by bodySourceOf: the plain part as it is, or
-// the HTML part converted to text over a stub, or the HTML part as htmlOnly says.
+// The body every tool that returns one chooses, by bodySourceOf: the plain part with the
+// whitespace around it trimmed, or the HTML part converted to text over a stub, or the HTML part
+// as htmlOnly says.
 export function selectBody(text: string, html: string, htmlOnly: HtmlOnlyRule): { body: string; bodySource: BodySource } {
   const bodySource = bodySourceOf(text, html);
-  if (bodySource === 'text') return { body: text, bodySource };
+  if (bodySource === 'text') return { body: text.trim(), bodySource };
   if (bodySource === 'html' && htmlOnly === 'keep-html') return { body: html, bodySource };
   return { body: htmlToText(html), bodySource };
 }
@@ -195,7 +195,6 @@ function walk(payload: MessagePart | null | undefined, out: ExtractedParts, segm
     if (isBodyPart(payload)) {
       const charset = partCharset(payload);
       const deferred: DeferredBody = { mimeType: mime, attachmentId: payload.body.attachmentId, ...(charset === undefined ? {} : { charset }) };
-      out.deferredBodies.push(deferred);
       segments.push({ part: payload, deferred });
     } else {
       out.attachments.push({
@@ -215,23 +214,18 @@ function walk(payload: MessagePart | null | undefined, out: ExtractedParts, segm
     });
   } else if (isBodyPart(payload)) {
     // A body part with no data is present and empty, so it has a segment too.
-    const text = decodeBase64Url(payload.body?.data);
-    if (mime === 'text/plain') out.text += text;
-    else out.html += text;
-    segments.push({ part: payload, text });
+    segments.push({ part: payload, text: decodeBase64Url(payload.body?.data) });
   }
   for (const part of payload.parts || []) walk(part, out, segments);
 }
 
+// The payload's attachments, and its body parts in MIME order. The text and HTML are left empty
+// for resolveMessageBody to join once every deferred part is fetched.
 function extractWithSegments(payload: MessagePart | null | undefined): { parts: ExtractedParts; segments: BodySegment[] } {
-  const parts: ExtractedParts = { text: '', html: '', attachments: [], deferredBodies: [] };
+  const parts: ExtractedParts = { text: '', html: '', attachments: [] };
   const segments: BodySegment[] = [];
   walk(payload, parts, segments);
   return { parts, segments };
-}
-
-export function extractMessageParts(payload: MessagePart | null | undefined): ExtractedParts {
-  return extractWithSegments(payload).parts;
 }
 
 // What became of a body part: its decoded text, or the code of the failure that left it out.
@@ -385,13 +379,10 @@ export async function resolveMessageBody(
   parts.text = joinInOrder(segments, 'text/plain', texts);
   parts.html = joinInOrder(segments, 'text/html', texts);
 
-  const bodySource = bodySourceOf(parts.text, parts.html);
-  const body = bodySource === 'text' ? parts.text.trim() : htmlToText(parts.html);
   const plainFailures = failures.filter(failure => failure.mimeType === 'text/plain');
   return {
     ...parts,
-    body,
-    bodySource,
+    ...selectBody(parts.text, parts.html, 'convert-html'),
     failures,
     alternatives: alternativesOf(payload, texts),
     ...htmlBodyFields(payload, parts.html, failures),

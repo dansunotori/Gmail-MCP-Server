@@ -4,15 +4,7 @@ Work to implement, in order. Every change applies to the MCP tools and to the CL
 
 Do not renumber. Numbers are unique. Bug and code fixes precede coding and test machinery.
 
-<!-- highest item number: 50 -->
-
-## 53. resolveMessageBody chooses its body with selectBody
-
-`selectBody` in `src/message-body.ts` is described as the body every tool that returns one chooses, and `src/read-tools.ts` and `src/email-export.ts` call it, but `resolveMessageBody` sets `body` with its own expression, `bodySource === 'text' ? parts.text.trim() : htmlToText(parts.html)`. The two rules differ: `resolveMessageBody` trims a plain body and `selectBody` does not, so a plain part with leading or trailing whitespace reads one way in `body` from `resolveMessageBody` and another from `selectBody`. Have `resolveMessageBody` take its body from `selectBody(parts.text, parts.html, 'convert-html')`, and settle in `selectBody` whether a plain body is trimmed, after reading which tools and CLIs deliver each rule's output, so every tool gives the same body for the same message. Test at `resolveMessageBody` and `selectBody` that a plain part with surrounding whitespace gives the same body through both.
-
-## 54. extractMessageParts and walk's own text and HTML joins go, resolveMessageBody being the one reader of a payload's parts
-
-`extractMessageParts` in `src/message-body.ts` is called only by its tests in `src/message-body.test.ts`. `walk` appends each inline body part to `out.text` and `out.html`, but `resolveMessageBody` overwrites both with `joinInOrder`, so those appends are read only through `extractMessageParts`. Remove `extractMessageParts` and the appends in `walk`, leaving `joinInOrder` the one place a payload's text and HTML are joined, and move the cases its tests cover (deferred body parts, attachments by `attachmentId`, a named inline part as an attachment, text and HTML joined in tree order, a missing payload) onto `resolveMessageBody`, keeping each case.
+<!-- highest item number: 54 -->
 
 ## 36. One reader for the blob batch output that check-duplicates and check-roadmap parse
 

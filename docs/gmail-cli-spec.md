@@ -143,8 +143,9 @@ Exposes `read_email` (`messages.get` with `format: 'full'`). Prints:
 }
 ```
 
-`body` is the tool's body: the plain-text part; the HTML part as it is, markup included, when
-there is no plain part (`bodySource` `html`); or the HTML part converted to text when the plain
+`body` is the tool's body: the plain-text part with the whitespace around it trimmed; the HTML
+part as it is, markup included, when there is no plain part (`bodySource` `html`); or the HTML
+part converted to text when the plain
 part is only a stub (`bodySource` `html-over-stub`), each part fetched when Gmail defers it, as
 `gmail-batch-fetch-window` fetches it; when the plain part's fetch fails, the body is chosen
 without it and `plainBodyError` gives the reason, which no other message carries. `body` is never
@@ -462,9 +463,12 @@ Never print tokens or full request headers to stderr.
   through `attachments.get` in their own bytes, and a 2 KiB KOI8-R one, whose parts arrive inline
   already in UTF-8; `gmail.modify` scope), records how each part was served, reads the message
   with `readEmail`, and moves it to Bin whatever happens. It prints counts only (length,
-  replacement characters, whether each of `body` and `htmlBody` equals what was sent, and any
-  `plainBodyError` or `htmlBodyError`), never message text, and exits 0 when every part reads back
+  replacement characters, whether each of `text`, the plain part as decoded, and `htmlBody`
+  equals what was sent, and any `plainBodyError` or `htmlBodyError`), never message text, and
+  exits 0 when every part reads back
   as sent and was served as its case expects, 1 when one did not (a `body-part-charset:` error
   included), and 2 when a Gmail call failed, a part Gmail did not serve (`body-part-fetch:`)
   included.
-  `scripts/live-charset-check.test.ts` tests it against a stubbed Gmail with the real reader.
+  `scripts/live-charset-check.test.ts` tests it against a stubbed Gmail, which splits each probe
+  with the `@zone-eu/mailsplit` MIME parser and serves its MIME tree as parsed, each part with its
+  declared charset and its transfer-decoded bytes, with the real reader.

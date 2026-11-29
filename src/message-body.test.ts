@@ -3,7 +3,6 @@ import { GMAIL_RETRY_MAX_ATTEMPTS, GmailRequestError } from './gmail-sync.js';
 import {
   bodySourceOf,
   decodeBase64Url,
-  extractMessageParts,
   headerValue,
   htmlToText,
   isPlainTextStub,
@@ -33,24 +32,11 @@ describe('headerValue', () => {
   });
 });
 
-describe('extractMessageParts', () => {
-  it('defers text and html attachmentId parts without a filename', () => {
-    const parts = extractMessageParts({
-      mimeType: 'multipart/alternative',
-      parts: [
-        { mimeType: 'text/plain', body: { attachmentId: 'big-text' } },
-        { mimeType: 'text/html', body: { attachmentId: 'big-html' } },
-      ],
-    });
-    expect(parts.deferredBodies).toEqual([
-      { mimeType: 'text/plain', attachmentId: 'big-text' },
-      { mimeType: 'text/html', attachmentId: 'big-html' },
-    ]);
-    expect(parts.attachments).toEqual([]);
-  });
+describe('resolveMessageBody parts', () => {
+  const noFetch = gmailWithAttachments(async () => { throw new Error('no part is deferred'); });
 
-  it('lists other attachmentId parts as attachments', () => {
-    const parts = extractMessageParts({
+  it('lists other attachmentId parts as attachments', async () => {
+    const parts = await resolveMessageBody(noFetch as never, 'm1', {
       parts: [{ mimeType: 'application/pdf', filename: 'a.pdf', body: { attachmentId: 'att-1', size: 42 } }],
     });
     expect(parts.attachments).toEqual([
@@ -58,8 +44,8 @@ describe('extractMessageParts', () => {
     ]);
   });
 
-  it('lists inline data with a filename as an inline attachment', () => {
-    const parts = extractMessageParts({
+  it('lists inline data with a filename as an inline attachment', async () => {
+    const parts = await resolveMessageBody(noFetch as never, 'm1', {
       parts: [{ mimeType: 'image/png', filename: 'logo.png', body: { data: 'AAAA', size: 3 } }],
     });
     expect(parts.attachments).toEqual([
@@ -67,8 +53,8 @@ describe('extractMessageParts', () => {
     ]);
   });
 
-  it('concatenates text and html parts in tree order, recursing after the part itself', () => {
-    const parts = extractMessageParts({
+  it('concatenates text and html parts in tree order, recursing after the part itself', async () => {
+    const parts = await resolveMessageBody(noFetch as never, 'm1', {
       mimeType: 'multipart/mixed',
       parts: [
         { mimeType: 'text/plain', body: { data: b64('one ') } },
@@ -85,8 +71,17 @@ describe('extractMessageParts', () => {
     expect(parts.html).toBe('<p>two</p>');
   });
 
-  it('handles a missing payload', () => {
-    expect(extractMessageParts(undefined)).toEqual({ text: '', html: '', attachments: [], deferredBodies: [] });
+  it('handles a missing payload', async () => {
+    expect(await resolveMessageBody(noFetch as never, 'm1', undefined)).toEqual({
+      text: '',
+      html: '',
+      attachments: [],
+      body: '',
+      bodySource: 'text',
+      failures: [],
+      alternatives: [],
+      htmlBody: null,
+    });
   });
 });
 
@@ -154,9 +149,10 @@ describe('selectBody', () => {
   const stub = 'Plain text version not available.';
   const html = '<p>It&rsquo;s <b>here</b></p>';
 
-  it('takes a real plain part as it is', () => {
+  it('takes a real plain part with the whitespace around it trimmed', () => {
     expect(selectBody('Hello', html, 'keep-html')).toEqual({ body: 'Hello', bodySource: 'text' });
-    expect(selectBody('Hello', html, 'convert-html')).toEqual({ body: 'Hello', bodySource: 'text' });
+    expect(selectBody(' Hello\n', html, 'keep-html')).toEqual({ body: 'Hello', bodySource: 'text' });
+    expect(selectBody(' Hello\n', html, 'convert-html')).toEqual({ body: 'Hello', bodySource: 'text' });
   });
 
   it('converts the HTML part when the plain part is only a stub, whichever HTML-only rule applies', () => {
@@ -234,6 +230,7 @@ describe('resolveMessageBody', () => {
     expect(result.html).toBe('<p>html</p>');
     expect(result.body).toBe('plain');
     expect(result.bodySource).toBe('text');
+    expect(result.attachments).toEqual([]);
     expect(result.failures).toEqual([]);
   });
 

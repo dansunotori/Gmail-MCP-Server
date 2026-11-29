@@ -86,7 +86,9 @@ async function runCase(gmail, readEmail, address, kase) {
       charset: kase.charset,
       served,
       servedAsExpected: served.plain === kase.served && served.html === kase.served,
-      body: counts(email.body, kase.text),
+      // The plain part exactly as decoded: body is that part trimmed, so it cannot show a lost
+      // character at either end.
+      text: counts(email.text, kase.text),
       htmlBody: counts(email.htmlBody, kase.html),
       errors: {
         ...(email.plainBodyError === undefined ? {} : { plainBodyError: email.plainBodyError }),
@@ -119,7 +121,7 @@ const failedFetch = kase => Object.values(kase.errors).some(code => code.include
 
 export function exitCode(report) {
   if (report.errors.length > 0 || report.cases.some(failedFetch)) return 2;
-  const passed = report.cases.every(kase => kase.servedAsExpected && kase.body.matchesSent && kase.htmlBody.matchesSent);
+  const passed = report.cases.every(kase => kase.servedAsExpected && kase.text.matchesSent && kase.htmlBody.matchesSent);
   return passed ? 0 : 1;
 }
 

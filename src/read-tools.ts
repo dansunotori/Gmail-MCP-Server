@@ -146,7 +146,8 @@ export interface ReadEmailResult {
     labels: string[];
     text: string;
     html: string;
-    // The body read_email prints: the plain text when the message has a real plain part,
+    // The body read_email prints: the plain text, the whitespace around it trimmed, when the
+    // message has a real plain part,
     // the HTML when it has none, and the HTML converted to text when the plain part is only
     // a stub. bodySource says which.
     body: string;
