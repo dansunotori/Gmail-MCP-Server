@@ -504,12 +504,22 @@ describe('resolveMessageBody alternatives', () => {
       ],
     });
     expect(result.alternatives).toEqual([{ partId: '', plain: 'Part one Part two', html: '<p>Part one</p><p>Part two</p>' }]);
+    expect(result.htmlBody).toBe('<p>Part one</p><p>Part two</p>');
     expect(result.attachments.map(attachment => attachment.filename)).toEqual(['photo.jpg', 'note.html']);
   });
 
   // A MIME tree node holding parts, and an inline text part.
   const container = (partId: string, mimeType: string, parts: MessagePart[]): MessagePart => ({ partId, mimeType, parts });
   const textPart = (partId: string, mimeType: string, text: string): MessagePart => ({ partId, mimeType, body: { data: b64(text) } });
+
+  it('gives an HTML child with no data as an empty html, as htmlBody reads it', async () => {
+    const result = await resolveMessageBody(noFetch as never, 'm1', container('', 'multipart/alternative', [
+      textPart('0', 'text/plain', 'Plain'),
+      { partId: '1', mimeType: 'text/html', body: { size: 0 } },
+    ]));
+    expect(result.alternatives).toEqual([{ partId: '', plain: 'Plain', html: '' }]);
+    expect(result.htmlBody).toBe('');
+  });
 
   it('leaves an unnamed HTML part outside the multipart/alternative out of its item, though htmlBody joins it', async () => {
     const result = await resolveMessageBody(noFetch as never, 'm1', container('', 'multipart/mixed', [

@@ -178,20 +178,25 @@ export function optionalHeader(headers: MessageHeader[] | null | undefined, name
   return found === undefined ? null : found.value ?? '';
 }
 
-// A body part in MIME order: inline text already decoded, or a part Gmail defers, whose text
-// takes this place once fetched.
-type BodySegment = { mimeType: string; text: string } | { deferred: DeferredBody };
+// Whether the part is body text: a text/plain or text/html part with no filename. A named text
+// part is an attached file.
+export function isBodyPart(part: MessagePart): boolean {
+  return (part.mimeType === 'text/plain' || part.mimeType === 'text/html') && !part.filename;
+}
+
+// A body part in MIME order with the part it was read from: inline text already decoded, or a
+// part Gmail defers, whose text takes this place once fetched.
+type BodySegment = { part: MessagePart; text: string } | { part: MessagePart; deferred: DeferredBody };
 
 function walk(payload: MessagePart | null | undefined, out: ExtractedParts, segments: BodySegment[]): void {
   if (!payload) return;
   const mime = payload.mimeType || '';
   if (payload.body?.attachmentId) {
-    const isBody = (mime === 'text/plain' || mime === 'text/html') && !payload.filename;
-    if (isBody) {
+    if (isBodyPart(payload)) {
       const charset = partCharset(payload);
       const deferred: DeferredBody = { mimeType: mime, attachmentId: payload.body.attachmentId, ...(charset === undefined ? {} : { charset }) };
       out.deferredBodies.push(deferred);
-      segments.push({ deferred });
+      segments.push({ part: payload, deferred });
     } else {
       out.attachments.push({
         filename: payload.filename || '',
@@ -208,11 +213,12 @@ function walk(payload: MessagePart | null | undefined, out: ExtractedParts, segm
       size: payload.body.size || 0,
       inlineBase64: payload.body.data,
     });
-  } else if ((mime === 'text/plain' || mime === 'text/html') && payload.body?.data) {
-    const text = decodeBase64Url(payload.body.data);
+  } else if (isBodyPart(payload)) {
+    // A body part with no data is present and empty, so it has a segment too.
+    const text = decodeBase64Url(payload.body?.data);
     if (mime === 'text/plain') out.text += text;
     else out.html += text;
-    segments.push({ mimeType: mime, text });
+    segments.push({ part: payload, text });
   }
   for (const part of payload.parts || []) walk(part, out, segments);
 }
@@ -228,32 +234,40 @@ export function extractMessageParts(payload: MessagePart | null | undefined): Ex
   return extractWithSegments(payload).parts;
 }
 
-// The parts of one type joined in MIME order, each deferred part by its fetched text and a part
-// that could not be fetched left out.
-function joinInOrder(segments: BodySegment[], mimeType: string, fetched: Map<DeferredBody, string>): string {
+// What became of a body part: its decoded text, or the code of the failure that left it out.
+type PartText = string | { error: string };
+
+// Each body part's outcome, keyed by the part: the inline text walk decoded, or the result of
+// the one fetch resolveMessageBody makes of a deferred part.
+type PartTexts = Map<MessagePart, PartText>;
+
+// The outcome of a body part. Walk gives every body part a segment and each segment an outcome,
+// so a part with none means a reader and walk disagree on which parts are body text.
+function partText(texts: PartTexts, part: MessagePart): PartText {
+  const read = texts.get(part);
+  if (read === undefined) throw new Error(`body part ${part.partId ?? ''} has no segment`);
+  return read;
+}
+
+// The body parts of one type joined in MIME order, a part that could not be fetched left out.
+function joinInOrder(segments: BodySegment[], mimeType: string, texts: PartTexts): string {
   return segments
-    .map(segment => 'deferred' in segment
-      ? (segment.deferred.mimeType === mimeType ? fetched.get(segment.deferred) ?? '' : '')
-      : (segment.mimeType === mimeType ? segment.text : ''))
+    .filter(segment => segment.part.mimeType === mimeType)
+    .map(segment => {
+      const read = partText(texts, segment.part);
+      return typeof read === 'string' ? read : '';
+    })
     .join('');
 }
 
-// Whether the payload holds a text/html body part by walk's rule: a named text/html part is an
-// attached file, not the message's HTML. An HTML part with no data is present and empty.
+// Whether the payload holds a text/html body part. An HTML part with no data is present and empty.
 function hasHtmlPart(payload: MessagePart | null | undefined): boolean {
   if (!payload) return false;
-  if (payload.mimeType === 'text/html' && !payload.filename) return true;
+  if (payload.mimeType === 'text/html' && isBodyPart(payload)) return true;
   return (payload.parts ?? []).some(hasHtmlPart);
 }
 
-// What became of each deferred body part, by its attachmentId: its decoded text, or the code of
-// the failure that left it out. Read from the one fetch resolveMessageBody makes of each part.
-interface DeferredOutcomes {
-  fetched: Map<string, string>;
-  failed: Map<string, string>;
-}
-
-function alternativesOf(payload: MessagePart | null | undefined, outcomes: DeferredOutcomes): Alternative[] {
+function alternativesOf(payload: MessagePart | null | undefined, texts: PartTexts): Alternative[] {
   if (!payload) return [];
   const own: Alternative[] = [];
   if (payload.mimeType === 'multipart/alternative') {
@@ -261,28 +275,24 @@ function alternativesOf(payload: MessagePart | null | undefined, outcomes: Defer
     // a child with no subparts (Gmail may give a text part an empty parts list) is itself one.
     const candidates = (payload.parts ?? []).flatMap(child => child.parts?.length ? child.parts : [child]);
     const errors: string[] = [];
-    // The unnamed parts of the type joined in MIME order, as the body is; a named one is an
-    // attached file. Null when there is none, or when one of them could not be fetched.
+    // The body parts of the type joined in MIME order, as the body is. Null when there is none,
+    // or when one of them could not be fetched.
     const textOf = (mimeType: string): string | null => {
-      const children = candidates.filter(part => part.mimeType === mimeType && !part.filename);
+      const children = candidates.filter(part => part.mimeType === mimeType && isBodyPart(part));
       if (children.length === 0) return null;
-      const texts = children.map(child => {
-        const attachmentId = child.body?.attachmentId;
-        if (!attachmentId) return decodeBase64Url(child.body?.data);
-        const failure = outcomes.failed.get(attachmentId);
-        if (failure !== undefined) {
-          errors.push(failure);
-          return null;
-        }
-        return outcomes.fetched.get(attachmentId) ?? '';
-      });
-      return texts.includes(null) ? null : texts.join('');
+      const read = children.map(child => partText(texts, child));
+      const failed = read.flatMap(outcome => typeof outcome === 'string' ? [] : [outcome.error]);
+      if (failed.length > 0) {
+        errors.push(...failed);
+        return null;
+      }
+      return read.flatMap(outcome => typeof outcome === 'string' ? [outcome] : []).join('');
     };
     const plain = textOf('text/plain');
     const html = textOf('text/html');
     own.push({ partId: payload.partId ?? '', plain, html, ...(errors.length === 0 ? {} : { error: errors.join('; ') }) });
   }
-  return [...own, ...(payload.parts ?? []).flatMap(part => alternativesOf(part, outcomes))];
+  return [...own, ...(payload.parts ?? []).flatMap(part => alternativesOf(part, texts))];
 }
 
 function htmlBodyFields(payload: MessagePart | null | undefined, html: string, failures: BodyFailure[]): HtmlBodyFields {
@@ -326,10 +336,14 @@ export async function resolveMessageBody(
 ): Promise<ResolvedBody> {
   const { parts, segments } = extractWithSegments(payload);
   const failures: BodyFailure[] = [];
-  const fetched = new Map<DeferredBody, string>();
-  const outcomes: DeferredOutcomes = { fetched: new Map(), failed: new Map() };
+  const texts: PartTexts = new Map();
 
-  for (const deferred of parts.deferredBodies) {
+  for (const segment of segments) {
+    if (!('deferred' in segment)) {
+      texts.set(segment.part, segment.text);
+      continue;
+    }
+    const { deferred } = segment;
     let data: string | null | undefined;
     try {
       const response = await withGmailRetry(() => gmail.users.messages.attachments.get({
@@ -349,7 +363,7 @@ export async function resolveMessageBody(
         attempts: retryAttempts(error),
         mimeType: deferred.mimeType,
       });
-      outcomes.failed.set(deferred.attachmentId, code);
+      texts.set(segment.part, { error: code });
       continue;
     }
     let decoded: string;
@@ -363,14 +377,13 @@ export async function resolveMessageBody(
         attempts: 1,
         mimeType: deferred.mimeType,
       });
-      outcomes.failed.set(deferred.attachmentId, code);
+      texts.set(segment.part, { error: code });
       continue;
     }
-    fetched.set(deferred, decoded);
-    outcomes.fetched.set(deferred.attachmentId, decoded);
+    texts.set(segment.part, decoded);
   }
-  parts.text = joinInOrder(segments, 'text/plain', fetched);
-  parts.html = joinInOrder(segments, 'text/html', fetched);
+  parts.text = joinInOrder(segments, 'text/plain', texts);
+  parts.html = joinInOrder(segments, 'text/html', texts);
 
   const bodySource = bodySourceOf(parts.text, parts.html);
   const body = bodySource === 'text' ? parts.text.trim() : htmlToText(parts.html);
@@ -380,7 +393,7 @@ export async function resolveMessageBody(
     body,
     bodySource,
     failures,
-    alternatives: alternativesOf(payload, outcomes),
+    alternatives: alternativesOf(payload, texts),
     ...htmlBodyFields(payload, parts.html, failures),
     ...(plainFailures.length === 0 ? {} : { plainBodyError: plainFailures.map(failure => failure.code).join('; ') }),
   };
