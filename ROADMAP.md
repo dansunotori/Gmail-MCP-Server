@@ -37,3 +37,30 @@ A session that loses a peer's request (an editor restart drops the conversation)
 ## 43. One body-part predicate in message-body.ts shared by walk and alternativesOf
 
 `walk` and `alternativesOf` in `src/message-body.ts` each decide on their own which parts are body text (a `text/plain` or `text/html` part with no filename) and how an inline one is decoded, and `alternativesOf` falls back to `''` for a deferred part it finds in neither outcome map. If the two rules drift, an `alternatives` item can read `''` with no `error` where `body` and `htmlBody` read the part differently. Move the rule into one exported `isBodyPart(part)` used by both, and have `alternativesOf` read a part's text from the decoded segments `extractWithSegments` already produces, keyed by part, instead of decoding it again. The `resolveMessageBody` alternatives tests in `src/message-body.test.ts` already check one HTML part through both `htmlBody` and its item, and a named `text/html` part left out of its item and listed in `attachments`; add to that named-part test the assertion that `htmlBody` leaves it out too, and keep both tests passing through the change.
+
+## 51. One Markdown reader for the documentation tests, used by the command-list parity test too
+
+`src/cli/result-field-docs.test.ts` reads the README's command table and the CLI spec's `###` sections with unified, `remark-parse`, `remark-gfm` and the unist utilities. `src/cli/command-list-parity.test.ts` reads the same command table, and the spec's bin table, with its own `tableRows`, which splits lines on `|` and finds the table by its header line. Its negative case also finds the README row it removes by its raw `| \`` prefix. A row padded, commented or inside a fenced example therefore reads differently in the two tests. Move `parse`, `readmeRows` and `specSections` into one test-support module beside `src/attachment-text/test-fixtures.ts`, with a reader for any GFM table found by its header cells, and have both tests use it, `tableRows` going. Run the parity test's negative cases on a small document the test holds, as `src/cli/result-field-docs.test.ts` does, instead of editing a raw line of the real README. Keep both tests passing, and add to the parity test a case where a padded row and a row inside a fenced example leave the commands it reads unchanged.
+
+## 52. A check refuses hand-written Markdown parsing in code that reads the repository's Markdown files
+
+Markdown is read only by a parser (unified with `remark-parse` and `remark-gfm`, or `mdast-util-from-markdown`); a regular expression or string test over Markdown structure in code that reads the repository's Markdown is a hand-written parser. Add `scripts/check-markdown-parsing.mjs`, run as `npm run markdown-parsing:check` in CI and in `npm run verify` beside the other quick checks.
+
+It covers two kinds of tracked `.ts` and `.mjs` file:
+- every file that loads a `.md` file, by a literal path or one built from a constant or a helper's argument, as `read('README.md')` in `src/cli/command-list-parity.test.ts` builds `path.join(root, file)` for `readFileSync`;
+- every file such a file imports to parse Markdown text, such as item 51's shared reader.
+
+It fails, naming each file and line, on any of these:
+- a regular expression literal or `new RegExp` string that matches a heading (`^#`, `^ {0,3}#`), a table row (`^\|`, `^\s*\|`), a fence (three backticks or tildes) or an HTML comment (`<!--`);
+- a `startsWith` or `endsWith` call whose argument opens with `#`, `|` or a fence.
+
+Code there that matches source text by design is listed in the check, each entry naming the file, the rule and the reason, and the check fails on an entry whose rule is gone. Before writing the list, read each rule the first run reports. One that reads a parsed document's structure moves onto the parse, its tests kept passing. One that reads something else stays, with its reason:
+- `highestNumberInRoadmapHistory` in `scripts/import-prompts.mjs` reads `git log -p` diffs, whose `-## 2. Item` lines are patch text, not a document; its test that recovers a deleted item's number stays;
+- the heading rewrite in `scripts/import-prompts.mjs` tells an ATX heading from a setext one by its source, which the parsed node does not record; its exact-output test for both spellings stays.
+
+Describe the check in `AGENTS.md`. Test that it passes on the tree once item 51 is done, and that it fails, naming the file and line, in three cases:
+- a file reading `README.md` through a `read` helper as the parity test does, holding `line.startsWith('| ')`;
+- a file reading it that holds `/^#{2,3} /`;
+- a module such a file imports that holds the same lines.
+
+Test that it passes on a file holding them that reads no `.md` file and is imported by none that does, and that it fails on a listed entry whose rule is gone from its file.
