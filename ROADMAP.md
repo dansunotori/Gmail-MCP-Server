@@ -6,6 +6,14 @@ Do not renumber. Numbers are unique. Bug and code fixes precede coding and test 
 
 <!-- highest item number: 50 -->
 
+## 53. resolveMessageBody chooses its body with selectBody
+
+`selectBody` in `src/message-body.ts` is described as the body every tool that returns one chooses, and `src/read-tools.ts` and `src/email-export.ts` call it, but `resolveMessageBody` sets `body` with its own expression, `bodySource === 'text' ? parts.text.trim() : htmlToText(parts.html)`. The two rules differ: `resolveMessageBody` trims a plain body and `selectBody` does not, so a plain part with leading or trailing whitespace reads one way in `body` from `resolveMessageBody` and another from `selectBody`. Have `resolveMessageBody` take its body from `selectBody(parts.text, parts.html, 'convert-html')`, and settle in `selectBody` whether a plain body is trimmed, after reading which tools and CLIs deliver each rule's output, so every tool gives the same body for the same message. Test at `resolveMessageBody` and `selectBody` that a plain part with surrounding whitespace gives the same body through both.
+
+## 54. extractMessageParts and walk's own text and HTML joins go, resolveMessageBody being the one reader of a payload's parts
+
+`extractMessageParts` in `src/message-body.ts` is called only by its tests in `src/message-body.test.ts`. `walk` appends each inline body part to `out.text` and `out.html`, but `resolveMessageBody` overwrites both with `joinInOrder`, so those appends are read only through `extractMessageParts`. Remove `extractMessageParts` and the appends in `walk`, leaving `joinInOrder` the one place a payload's text and HTML are joined, and move the cases its tests cover (deferred body parts, attachments by `attachmentId`, a named inline part as an attachment, text and HTML joined in tree order, a missing payload) onto `resolveMessageBody`, keeping each case.
+
 ## 36. One reader for the blob batch output that check-duplicates and check-roadmap parse
 
 `writeStagedFiles` in `scripts/check-duplicates.mjs` and `headRoadmap` in `scripts/check-roadmap.mjs` each parse `git cat-file --batch` output by hand: the `<sha> <type> <size>` header, the content of that size and the `missing` answer. Move the parsing into one function in `scripts/script-support.mjs` that takes the output buffer and returns each object's type and content, or `missing`, in input order, and use it from both. Test it with a found blob holding multi-byte text, a missing object and two blobs in one output.
@@ -60,3 +68,7 @@ Describe the check in `AGENTS.md`. Test that it passes on the tree once item 51 
 - a module such a file imports that holds the same lines.
 
 Test that it passes on a file holding them that reads no `.md` file and is imported by none that does, and that it fails on a listed entry whose rule is gone from its file.
+
+## 55. npm run impact runs GitNexus upstream impact on every function of a file in one command
+
+Editing a file means an upstream `impact` call for each function the edit touches, each result read by hand for its risk and affected processes; a change to five functions in one file takes five calls. Add `scripts/impact.mjs`, run as `npm run impact -- <file> [<symbol>...]`, which runs `node .gitnexus/run.cjs impact <symbol> --direction upstream --repo .` for each named symbol, taking the one that file holds, or, with none named, for each function, method and class the index holds in the file, and prints one line per symbol with its risk, direct caller count and affected processes, then the highest risk among them. It exits non-zero naming a symbol the index does not find in the file, and on a result that is partial or truncated. Describe it in `AGENTS.md` beside the rule to run impact before editing. Test the output for a file holding two functions, the failure for a symbol the file does not hold, and the failure on a truncated result.
