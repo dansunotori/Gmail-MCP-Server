@@ -2,10 +2,12 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type { Nodes, Root } from 'mdast';
+import { headingRange } from 'mdast-util-heading-range';
 import { toString } from 'mdast-util-to-string';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { remove } from 'unist-util-remove';
 import { SKIP, visit } from 'unist-util-visit';
 import { describe, expect, it } from 'vitest';
 import { getToolByName } from '../tools.js';
@@ -42,11 +44,9 @@ const EMITTED: Record<string, string[]> = {
 // line ending inside a code span, which render as a space, become a space.
 function parse(markdown: string): Root {
   const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown);
-  visit(tree, (node, index, parent) => {
-    if (node.type !== 'html' && node.type !== 'footnoteDefinition') return undefined;
-    parent?.children.splice(index ?? 0, 1);
-    return [SKIP, index];
-  });
+  // Without cascade, so a heading or table cell that held only a comment stays, empty, where it
+  // is: a section boundary and a cell position are kept.
+  remove(tree, { cascade: false }, ['html', 'footnoteDefinition']);
   visit(tree, node => {
     if (node.type === 'break' || node.type === 'footnoteReference') Object.assign(node, { type: 'text', value: ' ' });
   });
@@ -110,18 +110,21 @@ function readmeRows(readme: string): Entry[] {
 }
 
 // Each command section of the CLI spec: a top-level level-three heading whose text is one word, a
-// command name whether or not COMMANDS holds it, and the nodes after it up to the next heading of
-// level three or above. A heading of several words, or of none, opens no command section, though it
-// ends the one before. Every section is returned, a command's second section included.
+// command name whether or not COMMANDS holds it, and the nodes mdast-util-heading-range gives for
+// it, up to the next heading of level three or above. A heading of several words, or of none, opens
+// no command section, though it ends the one before. Every section is returned, a command's second
+// section included.
 function specSections(spec: string): Entry[] {
-  const top = parse(spec).children;
-  const isBoundary = (node: Nodes) => node.type === 'heading' && node.depth <= 3;
-  return top.flatMap((heading, i) => {
-    const name = textOf(heading).trim();
-    if (heading.type !== 'heading' || heading.depth !== 3 || !/^\S+$/.test(name)) return [];
-    const end = top.findIndex((node, j) => j > i && isBoundary(node));
-    return [{ name, nodes: top.slice(i + 1, end === -1 ? undefined : end) }];
-  });
+  const tree = parse(spec);
+  const sections: Entry[] = [];
+  for (const heading of tree.children) {
+    const name = heading.type === 'heading' && heading.depth === 3 ? textOf(heading).trim() : '';
+    if (!/^\S+$/.test(name)) continue;
+    headingRange(tree, (_text, candidate) => candidate === heading, (_start, nodes) => {
+      sections.push({ name, nodes });
+    });
+  }
+  return sections;
 }
 
 // What a reader sees in each row or section of a command, as [place, text], each occurrence on
@@ -255,6 +258,7 @@ describe("each command's README row and spec section name the Result fields head
       `${DOC_SPEC}\n### Reading command help\n\nThe help ends with \`Result fields:\`.\n`,
       `${DOC_SPEC}\n###\n\nThe help ends with \`Result fields:\`.\n`,
       `${DOC_SPEC}\n### <!-- a comment -->\n\nThe help ends with \`Result fields:\`.\n`,
+      edit(DOC_SPEC, '### tool-b', '### <!-- a comment -->\n\nHelp sections: `Result fields of stale.json:`.\n\n### tool-b'),
     ];
     for (const spec of specs) expect(gapsIn(DOC_README, spec)).toEqual([]);
   });

@@ -109,12 +109,14 @@
     "jscpd": "5.4.0",
     "lockfile-lint": "^5.0.0",
     "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-heading-range": "^4.0.0",
     "mdast-util-to-string": "^4.0.0",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
     "tsx": "^4.23.15",
     "typescript": "^5.3.3",
     "unified": "^11.0.5",
+    "unist-util-remove": "^4.0.0",
     "unist-util-visit": "^5.2.0",
     "vitest": "^4.0.18"
   }
