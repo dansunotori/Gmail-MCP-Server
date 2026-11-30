@@ -49,5 +49,31 @@ export function mainCheckoutOf(cwd, env = process.env) {
 export const runDirectly = moduleUrl =>
   Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(moduleUrl);
 
+// The objects of a `git cat-file --batch` output, in the order they were asked for: each found
+// one as "<sha> <type> <size>\n<content>\n", read as { type, content } with content the bytes its
+// size gives, and each one git cannot find as "<name> missing\n", read as { missing: name }.
+/**
+ * @param {Buffer} output
+ * @returns {Array<{ type: string, content: Buffer } | { missing: string }>}
+ */
+export function readBatch(output) {
+  const objects = [];
+  let offset = 0;
+  while (offset < output.length) {
+    const headerEnd = output.indexOf(10, offset);
+    const header = output.subarray(offset, headerEnd).toString('utf8');
+    const start = headerEnd + 1;
+    if (header.endsWith(' missing')) {
+      objects.push({ missing: header.slice(0, -' missing'.length) });
+      offset = start;
+      continue;
+    }
+    const [, type, size] = header.split(' ');
+    objects.push({ type, content: output.subarray(start, start + Number(size)) });
+    offset = start + Number(size) + 1;
+  }
+  return objects;
+}
+
 // Blocks the thread for the given seconds: the hooks and watchers here run synchronously.
 export const sleep = seconds => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);

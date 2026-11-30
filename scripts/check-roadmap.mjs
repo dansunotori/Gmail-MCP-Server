@@ -20,7 +20,7 @@ import path from 'path';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { answerHook, readCommit, unreadableCommit } from './commit-hook.mjs';
 import { itemHeadings, numberingProblems, recordedHighest } from './roadmap-close.mjs';
-import { processIo, runDirectly } from './script-support.mjs';
+import { processIo, readBatch, runDirectly } from './script-support.mjs';
 
 const ROADMAP = 'ROADMAP.md';
 const RULE = `${ROADMAP} lists open work only, each item under a "## N." heading holding a number of its own`;
@@ -143,12 +143,9 @@ function stagedRoadmap(cwd, run) {
 // `git cat-file --batch` answers both, naming an object it cannot find "missing". The path is
 // read from the repository root from any directory inside it. A git failure throws.
 function headRoadmap(cwd, run) {
-  const output = Buffer.from(run('git', ['cat-file', '--batch'], { cwd, input: `HEAD:${ROADMAP}\n`, encoding: 'buffer' }));
-  // A found blob is "<sha> blob <size>\n<content>\n".
-  const headerEnd = output.indexOf(10);
-  const [, type, size] = output.subarray(0, headerEnd).toString('utf8').split(' ');
-  if (type !== 'blob') return null;
-  return output.subarray(headerEnd + 1, headerEnd + 1 + Number(size)).toString('utf8');
+  const [object] = readBatch(Buffer.from(run('git', ['cat-file', '--batch'], { cwd, input: `HEAD:${ROADMAP}\n`, encoding: 'buffer' })));
+  if (object === undefined || 'missing' in object || object.type !== 'blob') return null;
+  return object.content.toString('utf8');
 }
 
 // The ROADMAP.md of the work tree at root, or null when there is none.

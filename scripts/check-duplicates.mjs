@@ -21,7 +21,7 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { answerHook, commitContents, readCommit, unreadableCommit } from './commit-hook.mjs';
-import { processIo, runCaptured, runDirectly } from './script-support.mjs';
+import { processIo, readBatch, runCaptured, runDirectly } from './script-support.mjs';
 
 export const CONFIG = '.jscpd.json';
 export const REPORT = path.join('tmp', 'jscpd', 'jscpd-report.json');
@@ -76,19 +76,17 @@ export function stagedEntries(listed, inScope) {
 export function writeStagedFiles(root, inScope, dir, run = runCaptured) {
   const entries = stagedEntries(run('git', ['ls-files', '-s', '-z'], { cwd: root }), inScope);
   if (entries.length === 0) return [];
-  const blobs = run('git', ['cat-file', '--batch'], {
+  const blobs = readBatch(run('git', ['cat-file', '--batch'], {
     cwd: root, input: `${entries.map(entry => entry.blob).join('\n')}\n`, maxBuffer: 1 << 30, encoding: 'buffer',
-  });
-  let offset = 0;
-  for (const { file } of entries) {
-    // Each blob is "<sha> blob <size>\n<content>\n".
-    const headerEnd = blobs.indexOf(10, offset);
-    const size = Number(blobs.subarray(offset, headerEnd).toString('utf8').split(' ')[2]);
+  }));
+  entries.forEach(({ file, blob }, index) => {
+    const object = blobs[index];
+    // The index names each blob, so git holds every one; a missing one is a broken repository.
+    if (object === undefined || 'missing' in object) throw new Error(`git has no blob ${blob} for ${file}`);
     const target = path.join(dir, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, blobs.subarray(headerEnd + 1, headerEnd + 1 + size));
-    offset = headerEnd + 1 + size + 1;
-  }
+    fs.writeFileSync(target, object.content);
+  });
   return [...new Set(entries.map(entry => entry.file))].sort();
 }
 
