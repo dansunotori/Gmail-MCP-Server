@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { everInRoadmapHistory, highestNumberInRoadmapHistory, importPrompts } from './import-prompts.mjs';
+import { everInRoadmapHistory, highestNumberInRoadmapHistory, importPrompts, namedByCommitOnMain, runImport } from './import-prompts.mjs';
 import { closeItem } from './roadmap-close.mjs';
 import { fixtureRepo, gitIn } from './git-fixture.js';
 
@@ -181,4 +181,83 @@ describe('roadmap history in a repository', () => {
     }
   });
 
+});
+
+describe('prompts named by a commit on main', () => {
+  let repo: string;
+
+  // main holds a commit carrying the Prompt: token for gmail-landed.md, one naming gmail-prose.md
+  // only in its prose, one whose marker is OtherPrompt: for gmail-other.md, one naming
+  // gmail-task.md+followup.md and gmail-task.md followup.md, longer names that begin with
+  // gmail-task.md, one naming gmail-follow up.md, a name holding a space, and one naming
+  // gmail-mid.md before the end of its message. A branch off main
+  // carries the token for gmail-branch.md, and a tag named main points at that branch's commit.
+  beforeAll(() => {
+    repo = fixtureRepo('import-prompts-named-');
+    const git = gitIn(repo);
+    git('checkout', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'Carry out the landed prompt. Prompt: gmail-landed.md');
+    git('commit', '-q', '--allow-empty', '-m', 'Mention gmail-prose.md while doing other work');
+    git('commit', '-q', '--allow-empty', '-m', 'Unrelated marker. OtherPrompt: gmail-other.md');
+    git('commit', '-q', '--allow-empty', '-m', 'Carry out the follow-up. Prompt: gmail-task.md+followup.md');
+    git('commit', '-q', '--allow-empty', '-m', 'Carry out the spaced prompt. Prompt: gmail-follow up.md');
+    git('commit', '-q', '--allow-empty', '-m', 'Carry out the spaced follow-up. Prompt: gmail-task.md followup.md');
+    git('commit', '-q', '--allow-empty', '-m', 'Prompt: gmail-mid.md is named before the end of this message');
+    git('checkout', '-q', '-b', 'side');
+    git('commit', '-q', '--allow-empty', '-m', 'Work not yet on main. Prompt: gmail-branch.md');
+    git('tag', 'main');
+    git('checkout', '-q', 'main');
+  });
+
+  afterAll(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('finds a prompt a commit on main names with the Prompt: token, and not one named only in prose or only on another branch', () => {
+    expect(namedByCommitOnMain(repo, 'gmail-landed.md')).toBe(true);
+    expect(namedByCommitOnMain(repo, 'gmail-prose.md')).toBe(false);
+    expect(namedByCommitOnMain(repo, 'gmail-branch.md')).toBe(false);
+  });
+
+  it('reads only a standalone Prompt: marker that ends the message with the whole file name', () => {
+    expect(namedByCommitOnMain(repo, 'gmail-other.md')).toBe(false);
+    expect(namedByCommitOnMain(repo, 'gmail-task.md')).toBe(false);
+    expect(namedByCommitOnMain(repo, 'gmail-task.md+followup.md')).toBe(true);
+    expect(namedByCommitOnMain(repo, 'gmail-follow up.md')).toBe(true);
+    expect(namedByCommitOnMain(repo, 'gmail-task.md followup.md')).toBe(true);
+    expect(namedByCommitOnMain(repo, 'gmail-mid.md')).toBe(false);
+  });
+});
+
+describe('runImport in a repository', () => {
+  let repo: string;
+  let prompts: string;
+
+  // main holds the roadmap and then a commit carrying the Prompt: token for gmail-landed.md.
+  beforeEach(() => {
+    repo = fixtureRepo('import-prompts-run-');
+    const git = gitIn(repo);
+    git('checkout', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(repo, 'ROADMAP.md'), ROADMAP);
+    git('add', 'ROADMAP.md');
+    git('commit', '-q', '-m', 'Add the roadmap');
+    git('commit', '-q', '--allow-empty', '-m', 'Carry out the landed prompt. Prompt: gmail-landed.md');
+    prompts = fs.mkdtempSync(path.join(os.tmpdir(), 'import-prompts-'));
+    fs.writeFileSync(path.join(prompts, 'gmail-landed.md'), '# Landed directly\n\nBody.\n');
+    fs.writeFileSync(path.join(prompts, 'gmail-new.md'), '# New item\n\nBody.\n');
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(prompts, { recursive: true, force: true });
+  });
+
+  const sources = () => fs.readFileSync(path.join(repo, 'ROADMAP.md'), 'utf8').match(/^Source: .*$/gm) ?? [];
+
+  it('writes the new prompt to the roadmap and leaves out the one a commit on main names, adding nothing on a second run', () => {
+    expect(runImport(repo, prompts)).toEqual(['gmail-new.md']);
+    expect(sources()).toEqual(['Source: `gmail-new.md`']);
+    expect(runImport(repo, prompts)).toEqual([]);
+    expect(sources()).toEqual(['Source: `gmail-new.md`']);
+  });
 });
