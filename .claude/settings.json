@@ -50,6 +50,11 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/scripts/ci-gate.mjs\" --session-start",
             "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/prompts-pending.mjs\" --session-start",
+            "timeout": 60
           }
         ]
       }

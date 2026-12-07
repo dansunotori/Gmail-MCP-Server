@@ -27,15 +27,29 @@ export function withoutInheritedGitEnv() {
 // git in repo, its output returned; a failed command throws.
 export const gitIn = (repo: string) => (...args: string[]) => execFileSync('git', args, { cwd: repo, env: isolatedEnv, stdio: 'pipe' });
 
-// A new empty repository in the temporary directory, by its real path, with an identity and
-// unsigned commits so a test can commit in it.
-export function fixtureRepo(prefix: string): string {
-  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+// A new empty repository in parent (the temporary directory unless given), by its real path, made
+// by git init with initArgs, with an identity and unsigned commits so a test can commit in it.
+export function fixtureRepo(prefix: string, parent: string = os.tmpdir(), initArgs: string[] = []): string {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(parent, prefix)));
   const git = gitIn(repo);
-  git('init', '-q');
+  git('init', '-q', ...initArgs);
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
   git('config', 'commit.gpgsign', 'false');
+  return repo;
+}
+
+// A new repository on a main branch whose first commit adds ROADMAP.md holding roadmap, made as
+// fixtureRepo makes one in parent with initArgs, followed by an empty commit for each message in
+// commits, in order.
+export function roadmapRepo(prefix: string, roadmap: string, { commits = [], parent, initArgs }: { commits?: string[]; parent?: string; initArgs?: string[] } = {}): string {
+  const repo = fixtureRepo(prefix, parent, initArgs);
+  const git = gitIn(repo);
+  git('checkout', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(repo, 'ROADMAP.md'), roadmap);
+  git('add', 'ROADMAP.md');
+  git('commit', '-q', '-m', 'Add the roadmap');
+  for (const message of commits) git('commit', '-q', '--allow-empty', '-m', message);
   return repo;
 }
 

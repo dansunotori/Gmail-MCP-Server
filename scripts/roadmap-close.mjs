@@ -6,23 +6,15 @@
 // or a heading does not hold a number of its own.
 import fs from 'fs';
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { HIGHEST_COMMENT, itemHeadingsOf } from './roadmap-items.mjs';
 import { runDirectly } from './script-support.mjs';
 
 const ROADMAP = 'ROADMAP.md';
 const USAGE = 'usage: npm run roadmap:close -- <n>';
-const NUMBERED = /^## (\d+)\. /;
 
-// The top-level `## ` headings, read as CommonMark so a heading-like line in a code block is not
-// one: each with its offset, its source line and the item number it holds, undefined when none.
-export function itemHeadings(markdown) {
-  return fromMarkdown(markdown).children
-    .filter(node => node.type === 'heading' && node.depth === 2)
-    .map(node => {
-      const start = node.position.start.offset;
-      const line = markdown.slice(start, node.position.end.offset).split(/\r?\n/)[0];
-      return { start, line, number: NUMBERED.exec(line)?.[1] };
-    });
-}
+// The top-level `## ` headings, as itemHeadingsOf reads them: each with its offset, its source
+// line and the item number it holds, undefined when none.
+export const itemHeadings = markdown => itemHeadingsOf(markdown, fromMarkdown);
 
 // The `## ` headings that hold no item number, or repeat the number of a heading before them:
 // each as itemHeadings gives it, with the problem.
@@ -37,23 +29,22 @@ export function numberingProblems(markdown) {
   return problems;
 }
 
-// The comment recording the highest item number the roadmap has held, so that a number closed
-// before any commit is still never given to another item.
-const HIGHEST = /^<!-- highest item number: (\d+) -->$/m;
 const highestComment = number => `<!-- highest item number: ${number} -->`;
 
-// The number the roadmap's highest-number comment records, or 0 when it has none.
+// The number the roadmap's highest-number comment, as HIGHEST_COMMENT reads it, records, or 0
+// when it has none.
 export function recordedHighest(markdown) {
-  return Number(HIGHEST.exec(markdown)?.[1] ?? 0);
+  return Number(HIGHEST_COMMENT.exec(markdown)?.[1] ?? 0);
 }
 
 // The markdown with item n removed and the highest-number comment at least n, as { markdown },
-// or { error } naming the headings found. A missing comment goes before the first item.
+// or { error } naming the headings found. The comment HIGHEST_COMMENT reads is the one replaced;
+// a missing comment goes before the first item.
 export function closeItem(markdown, n) {
   const closed = removeItem(markdown, n);
   if (closed.error) return closed;
   const comment = highestComment(Math.max(recordedHighest(markdown), n));
-  if (HIGHEST.test(closed.markdown)) return { markdown: closed.markdown.replace(HIGHEST, comment) };
+  if (HIGHEST_COMMENT.test(closed.markdown)) return { markdown: closed.markdown.replace(HIGHEST_COMMENT, comment) };
   const eol = markdown.includes('\r\n') ? '\r\n' : '\n';
   const first = itemHeadings(markdown)[0].start;
   return removeItem(markdown.slice(0, first) + comment + eol + eol + markdown.slice(first), n);

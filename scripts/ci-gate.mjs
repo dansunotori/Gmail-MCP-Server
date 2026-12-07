@@ -17,9 +17,8 @@
 // and every command is killed after COMMAND_TIMEOUT_SECONDS.
 import { execFileSync } from 'child_process';
 import fs from 'fs';
-import path from 'path';
 import { failedSteps, parseRepo } from './ci-watch.mjs';
-import { runDirectly, sleep } from './script-support.mjs';
+import { runDirectly, sleep, withoutGitLocation } from './script-support.mjs';
 
 export const STOP_WAIT_SECONDS = 420;
 export const COMMAND_TIMEOUT_SECONDS = 30;
@@ -108,11 +107,14 @@ function newestPerWorkflow(runs) {
 // The directory to judge: the hook input's cwd when it is the project or one of its worktrees
 // (they share one git common dir), otherwise the project, so an agent that changed directory
 // to another repository or out of any is still judged on this one. git exits 128 outside a
-// repository; any other failure, a timeout included, is thrown.
-function judgedDir(cwd, projectDir, runIn) {
+// repository; any other failure, a timeout included, is thrown. scripts/prompts-pending.mjs
+// takes the checkout its SessionStart hook reads by the same rule.
+export function judgedDir(cwd, projectDir, runIn) {
   if (!projectDir) return cwd ?? process.cwd();
   if (!cwd || cwd === projectDir) return projectDir;
-  const commonDir = dir => path.resolve(dir, runIn(dir)('git', ['rev-parse', '--git-common-dir']).trim());
+  // git gives the common dir as the absolute path it resolves to, the same through any path to
+  // the directory, so two paths to one repository compare equal.
+  const commonDir = dir => runIn(dir)('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
   let cwdCommonDir;
   try {
     cwdCommonDir = commonDir(cwd);
@@ -147,7 +149,9 @@ export function hookMain(mode, input, { runIn, sleep, now, projectDir }) {
   return block ? { exitCode: 2, stdout: '', stderr: `${message}\n` } : { exitCode: 0, stdout: '', stderr: '' };
 }
 
-const runIn = cwd => (command, args) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: COMMAND_TIMEOUT_SECONDS * 1000 });
+// A command in the directory cwd, its output, with no variable that would point git at another
+// repository, so git reads cwd's.
+export const runIn = cwd => (command, args) => execFileSync(command, args, { cwd, env: withoutGitLocation(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: COMMAND_TIMEOUT_SECONDS * 1000 });
 
 if (runDirectly(import.meta.url)) {
   let input = {};

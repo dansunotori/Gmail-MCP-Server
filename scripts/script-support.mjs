@@ -28,6 +28,18 @@ export const processIo = {
   cwd: process.cwd(),
 };
 
+// Variables that point git at a repository other than its working directory's; git sets some
+// of them when it runs a hook.
+const GIT_LOCATION = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/;
+
+// env without the variables that point git at another repository, so git run with it in a
+// directory reads that directory's repository.
+/**
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {NodeJS.ProcessEnv}
+ */
+export const withoutGitLocation = env => Object.fromEntries(Object.entries(env).filter(([key]) => !GIT_LOCATION.test(key)));
+
 // The directory holding the common git dir, from the output of `git rev-parse
 // --path-format=absolute --git-dir --git-common-dir`, when the two differ, as in a linked
 // worktree, whose common dir sits in the main checkout; null when they are the same.

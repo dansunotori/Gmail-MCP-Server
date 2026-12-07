@@ -43,6 +43,19 @@ describe('closeItem', () => {
     expect(closeItem('# Roadmap\r\n\r\n## 1. Only\r\n\r\nIt.\r\n', 1)).toEqual({ markdown: '# Roadmap\r\n\r\n<!-- highest item number: 1 -->\r\n' });
   });
 
+  it('closes an item of a roadmap that opens with a byte-order mark, keeping the mark', () => {
+    expect(closeItem('﻿## 1. First\n\nOne.\n\n## 2. Second\n\nTwo.\n', 2)).toEqual({ markdown: '﻿<!-- highest item number: 2 -->\n\n## 1. First\n\nOne.\n' });
+  });
+
+  it('raises the recorded number on the first line of a roadmap that opens with a byte-order mark, keeping the mark', () => {
+    expect(closeItem('﻿<!-- highest item number: 2 -->\n\n## 1. First\n\nOne.\n\n## 4. Fourth\n\nFour.\n', 4)).toEqual({ markdown: '﻿<!-- highest item number: 4 -->\n\n## 1. First\n\nOne.\n' });
+  });
+
+  it('raises the recorded number of a roadmap with CRLF line endings in place', () => {
+    expect(closeItem('# Roadmap\r\n\r\n<!-- highest item number: 2 -->\r\n\r\n## 1. First\r\n\r\nOne.\r\n\r\n## 4. Fourth\r\n\r\nFour.\r\n', 4))
+      .toEqual({ markdown: '# Roadmap\r\n\r\n<!-- highest item number: 4 -->\r\n\r\n## 1. First\r\n\r\nOne.\r\n' });
+  });
+
   it('refuses an item that does not exist, naming the headings found', () => {
     const refused = closeItem(roadmap, 4);
     expect(refused.markdown).toBeUndefined();

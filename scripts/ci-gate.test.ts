@@ -1,9 +1,11 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { describe, expect, it } from 'vitest';
-import { ciGate, COMMAND_TIMEOUT_SECONDS, hookMain, STOP_WAIT_SECONDS } from './ci-gate.mjs';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ciGate, COMMAND_TIMEOUT_SECONDS, hookMain, runIn, STOP_WAIT_SECONDS } from './ci-gate.mjs';
 import { exited, fakeRun, ghUnauthenticated, REPO, SHA, successive } from './ci-test-support.js';
+import { gitIn, roadmapRepo } from './git-fixture.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -190,47 +192,83 @@ describe('ci-gate.mjs', () => {
       expect(w.sleeps()).toBe(0);
     });
 
-    // git answers --git-common-dir per directory: the project and its worktree share one, the
-    // other repository has its own, and a directory outside any repository fails.
-    function dirs(commonDirs: Record<string, string | Error>) {
-      const w = world();
-      const judged: string[] = [];
-      const runIn = (dir: string) => (command: string, args: string[]) => {
-        if (args.join(' ') === 'rev-parse --git-common-dir') {
-          const answer = commonDirs[dir];
-          if (answer === undefined) throw exited(128, 'fatal: not a git repository');
-          if (answer instanceof Error) throw answer;
-          return `${answer}\n`;
-        }
-        if (!judged.includes(dir)) judged.push(dir);
-        return w.run(command, args);
+    describe('which checkout it judges, on real repositories', () => {
+      // Real repositories whose origin is not on GitHub, so the gate judges only what is unpushed:
+      // the project's main checkout, level with origin/main, which it passes; a linked worktree of
+      // it on side, one commit ahead of origin/side, which it blocks; another repository on
+      // elsewhere, one commit ahead of origin/elsewhere, which it would block; a directory in no
+      // repository; and a symbolic link that is a second path to the main checkout.
+      let parent: string;
+      let main: string;
+      let worktree: string;
+      let other: string;
+      let alias: string;
+
+      const aheadOfOrigin = (repo: string, branch: string) => {
+        const git = gitIn(repo);
+        git('remote', 'add', 'origin', 'https://example.com/repository.git');
+        git('checkout', '-q', '-b', branch);
+        git('update-ref', `refs/remotes/origin/${branch}`, 'HEAD');
+        git('commit', '-q', '--allow-empty', '-m', 'Not pushed');
       };
-      return { runIn, sleep: w.sleep, judged };
-    }
-    const repos = { '/work': '.git', '/work/.claude/worktrees/x': '/work/.git', '/other': '.git' };
 
-    it("judges the hook input's cwd when it is the project or one of its worktrees", () => {
-      for (const cwd of ['/work', '/work/.claude/worktrees/x']) {
-        const d = dirs(repos);
-        hookMain('--stop', { cwd }, { runIn: d.runIn, sleep: d.sleep, projectDir: '/work' });
-        expect(d.judged).toEqual([cwd]);
-      }
-    });
+      beforeEach(() => {
+        parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ci-gate-dirs-')));
+        main = roadmapRepo('main-', '# Roadmap\n', { parent });
+        const git = gitIn(main);
+        git('remote', 'add', 'origin', 'https://example.com/repository.git');
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+        worktree = path.join(parent, 'worktree');
+        git('worktree', 'add', '-q', '-b', 'side', worktree);
+        git('update-ref', 'refs/remotes/origin/side', 'HEAD');
+        gitIn(worktree)('commit', '-q', '--allow-empty', '-m', 'Not pushed');
+        other = roadmapRepo('other-', '# Roadmap\n', { parent });
+        aheadOfOrigin(other, 'elsewhere');
+        alias = path.join(parent, 'alias');
+        fs.symlinkSync(main, alias);
+      });
 
-    it('judges the project when the cwd is another repository or no repository', () => {
-      for (const cwd of ['/other', '/tmp']) {
-        const d = dirs(repos);
-        hookMain('--stop', { cwd }, { runIn: d.runIn, sleep: d.sleep, projectDir: '/work' });
-        expect(d.judged).toEqual(['/work']);
-      }
+      afterEach(() => {
+        fs.rmSync(parent, { recursive: true, force: true });
+      });
+
+      const stop = (cwd: string, projectDir = main) => hookMain('--stop', { cwd }, { runIn, sleep: () => {}, projectDir });
+
+      it("judges the hook input's cwd when it is the project or one of its worktrees", () => {
+        expect(stop(main).exitCode).toBe(0);
+        const fromWorktree = stop(worktree);
+        expect(fromWorktree.exitCode).toBe(2);
+        expect(fromWorktree.stderr).toMatch(/\bside\b/);
+      });
+
+      it('judges the project when the cwd is another repository or no repository', () => {
+        // The other repository blocks when it is the one judged.
+        expect(stop(other, other).exitCode).toBe(2);
+        expect(stop(other).exitCode).toBe(0);
+        expect(stop(parent).exitCode).toBe(0);
+      });
+
+      it('judges a worktree of the project when the project is named through another path to the same directory', () => {
+        const fromWorktree = stop(worktree, alias);
+        expect(fromWorktree.exitCode).toBe(2);
+        expect(fromWorktree.stderr).toMatch(/\bside\b/);
+        expect(stop(parent, alias).exitCode).toBe(0);
+      });
     });
 
     it('blocks, as the Stop hook, when git cannot say which repository the cwd is in for a reason other than not being one', () => {
-      const d = dirs({ ...repos, '/work/.claude/worktrees/x': exited(null, 'spawnSync git ETIMEDOUT') });
-      const result = hookMain('--stop', { cwd: '/work/.claude/worktrees/x' }, { runIn: d.runIn, sleep: d.sleep, projectDir: '/work' });
+      // In the worktree, only the question of which repository it is in times out; every other
+      // command there and in the project answers as a passing world, so a hook that went on to
+      // judge either would pass.
+      const w = world();
+      const timedOut = (dir: string) => (command: string, args: string[]) => {
+        if (dir === '/work/.claude/worktrees/x' && args.includes('--git-common-dir')) throw exited(null, 'spawnSync git ETIMEDOUT');
+        if (args.includes('--git-common-dir')) return '/work/.git\n';
+        return w.run(command, args);
+      };
+      const result = hookMain('--stop', { cwd: '/work/.claude/worktrees/x' }, { runIn: timedOut, sleep: w.sleep, projectDir: '/work' });
       expect(result.exitCode).toBe(2);
       expect(result.stderr).toContain('spawnSync git ETIMEDOUT');
-      expect(d.judged).toEqual([]);
     });
 
     it('refuses an unknown mode with a usage message and exit 1', () => {

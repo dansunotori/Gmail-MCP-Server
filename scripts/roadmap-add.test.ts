@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { highestNumberInRoadmapHistory } from './import-prompts.mjs';
 import { main } from './roadmap-add.mjs';
 import { closeItem } from './roadmap-close.mjs';
+import { gitIn, roadmapRepo } from './git-fixture.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -39,9 +40,15 @@ describe('roadmap-add.mjs', () => {
   });
 
   it('numbers the item above a number only the git history holds', () => {
-    // git log -p of ROADMAP.md: a commit that removed item 40.
-    const gitLog = () => '@@ -1,6 +1,3 @@\n # Roadmap\n-\n-## 40. Old\n-\n-Forty.\n';
-    expect(add(['New'], ROADMAP, () => highestNumberInRoadmapHistory('/repo', gitLog)).printed).toEqual(['41']);
+    // A repository whose first commit holds item 40 and whose second removes it.
+    const repo = roadmapRepo('roadmap-add-', `${ROADMAP}\n## 40. Old\n\nForty.\n`);
+    try {
+      fs.writeFileSync(path.join(repo, 'ROADMAP.md'), ROADMAP);
+      gitIn(repo)('commit', '-q', '-am', 'Remove item 40');
+      expect(add(['New'], ROADMAP, () => highestNumberInRoadmapHistory(repo)).printed).toEqual(['41']);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it.each([[[]], [['']], [['   ']], [['Two\nlines']], [['a', 'b']]])('refuses the arguments %j with the usage and leaves the roadmap unchanged', (args) => {
