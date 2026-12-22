@@ -64,22 +64,44 @@ export function headingText(text, heading) {
   return text.slice(children[0].position.start.offset, children[children.length - 1].position.end.offset).replace(/\n/g, ' ');
 }
 
-// The file name each roadmap item in markdown records, an item as itemHeadingsOf reads it: the
-// paragraph that comes first after its heading, when it opens with `Source: ` and a code span,
-// names one file, the span's text as CommonMark reads it (the parser's text of it with each line
-// ending read as a space, as the parser leaves it written). The record opens the item, as the
-// importer writes it; every item ROADMAP.md has held has its heading line followed by a blank
-// line, so no record ever sits after a title continued under its heading. Every record it has held
-// names a file without a backtick in a code span CommonMark reads whole, so the span is the one
-// reading of a record. A Source line anywhere else, after any other block, in a later paragraph or
-// further down an item, is none.
-function recordedNames(markdown, fromMarkdown) {
+// The record of each roadmap item in markdown that has one, an item as itemHeadingsOf reads it:
+// the paragraph that comes first after its heading, when it opens with `Source:`. The record is
+// the first block of the item, as the importer writes it, whether a blank line or none comes
+// between it and the heading: a `## ` heading is one line, so the next line starts the record. A
+// Source line anywhere else, after any other block, in a later paragraph or further down an item,
+// is none. Each record is given with its offset in markdown, its first line, the file name it
+// names (the text of a code span straight after `Source: `, as CommonMark reads it: the parser's
+// text of it with each line ending read as a space, as the parser leaves it written; null when it
+// holds no such span), and whether that name is the only reading of the record. It is only when
+// nothing follows the span, or whitespace and a note that holds no backtick: text straight after
+// the span may be more of a name whose backtick closed the span early, and a backtick later in the
+// record may close a longer span from the same opening backtick. In that form CommonMark leaves
+// one reading. The importer writes every record in it (sourceLine, then a blank line), and every
+// record ROADMAP.md has held is in it.
+/**
+ * @param {string} markdown
+ * @param {(markdown: string) => any} fromMarkdown
+ * @returns {Array<{ start: number, line: string, name: string | null, readable: boolean }>}
+ */
+export function itemRecords(markdown, fromMarkdown) {
+  const mark = markdown.startsWith('﻿') ? 1 : 0;
   return itemHeadingsOf(markdown, fromMarkdown).flatMap(({ number, next: opening }) => {
-    if (number === undefined || opening?.type !== 'paragraph') return [];
-    const [label, file] = opening.children;
-    const named = label?.type === 'text' && label.value === 'Source: ' && file?.type === 'inlineCode';
-    return named ? [file.value.replace(/\r\n?|\n/g, ' ')] : [];
+    const [label, file] = opening?.type === 'paragraph' ? opening.children : [];
+    if (number === undefined || label?.type !== 'text' || !label.value.startsWith('Source:')) return [];
+    const start = opening.position.start.offset + mark;
+    const line = markdown.slice(start).split(/\r\n|\r|\n/)[0];
+    if (label.value !== 'Source: ' || file?.type !== 'inlineCode') return [{ start, line, name: null, readable: false }];
+    const after = markdown.slice(file.position.end.offset + mark, opening.position.end.offset + mark);
+    const only = after === '' || (/^\s/.test(after) && !after.includes('`'));
+    return [{ start, line, name: file.value.replace(/\r\n?|\n/g, ' '), readable: only }];
   });
+}
+
+// The file names the records of markdown name, as itemRecords reads them. Every record ROADMAP.md
+// has held names a file without a backtick in a code span CommonMark reads whole, so the span is
+// the one reading of a record.
+function recordedNames(markdown, fromMarkdown) {
+  return itemRecords(markdown, fromMarkdown).flatMap(({ name }) => (name === null ? [] : [name]));
 }
 
 // Whether markdown records a prompt as imported, by its file name, as a predicate read from one

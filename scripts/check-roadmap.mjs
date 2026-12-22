@@ -2,7 +2,8 @@
 // Refuses text reporting finished work in ROADMAP.md, which holds open items only (AGENTS.md:
 // no changelogs, history or reports in the repository): a word list over the file's prose, code
 // blocks and inline code spans not checked. Also refuses a `## ` heading that holds no item
-// number or repeats one, and a staged ROADMAP.md that drops an item the working copy or HEAD
+// number or repeats one, an item's `Source:` record the prompt readers cannot read as one file
+// name (itemRecords in prompt-sources), and a staged ROADMAP.md that drops an item the working copy or HEAD
 // holds without its highest-number comment recording the item's number, as roadmap:close does,
 // so that number is never given to another item.
 //
@@ -19,6 +20,7 @@ import fs from 'fs';
 import path from 'path';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { answerHook, readCommit, unreadableCommit } from './commit-hook.mjs';
+import { itemRecords } from './prompt-sources.mjs';
 import { itemHeadings, numberingProblems, recordedHighest } from './roadmap-close.mjs';
 import { processIo, readBatch, runDirectly } from './script-support.mjs';
 
@@ -63,28 +65,35 @@ function proseBlocks(node, blocks = []) {
   return blocks;
 }
 
-// The markdown is parsed as CommonMark (mdast-util-from-markdown), so fences of any length,
-// in block quotes and list items, CRLF line endings and code spans across line breaks are
-// read as the spec reads them.
-export function findCompletionLanguage(markdown) {
-  const lineStarts = [0];
-  for (let index = markdown.indexOf('\n'); index !== -1; index = markdown.indexOf('\n', index + 1)) lineStarts.push(index + 1);
-  const lineOf = offset => {
+// The line number of an offset in markdown, as a function of the offset: each line ending
+// CommonMark reads (\r\n, \r or \n) ends one line.
+function lineNumbers(markdown) {
+  const lineStarts = [0, ...[...markdown.matchAll(/\r\n|\r|\n/g)].map(match => match.index + match[0].length)];
+  return offset => {
     let line = 0;
     while (line + 1 < lineStarts.length && lineStarts[line + 1] <= offset) line++;
     return line + 1;
   };
+}
+
+// The markdown is parsed as CommonMark (mdast-util-from-markdown), so fences of any length,
+// in block quotes and list items, CRLF line endings and code spans across line breaks are
+// read as the spec reads them. The parser reads past a leading byte-order mark and leaves it out
+// of its offsets, so the blocks are sliced from the markdown past it.
+export function findCompletionLanguage(markdown) {
+  const lineOf = lineNumbers(markdown);
+  const mark = markdown.startsWith('﻿') ? 1 : 0;
   const found = [];
   for (const block of proseBlocks(fromMarkdown(markdown))) {
     const start = block.position.start.offset;
-    let prose = markdown.slice(start, block.position.end.offset);
+    let prose = markdown.slice(start + mark, block.position.end.offset + mark);
     for (const span of codeSpans(block)) {
       const from = span.start.offset - start;
       const to = span.end.offset - start;
       prose = prose.slice(0, from) + prose.slice(from, to).replace(/[^\r\n]/g, ' ') + prose.slice(to);
     }
     for (const pattern of PATTERNS) {
-      for (const match of prose.matchAll(pattern)) found.push({ offset: start + match.index, phrase: match[0] });
+      for (const match of prose.matchAll(pattern)) found.push({ offset: start + mark + match.index, phrase: match[0] });
     }
   }
   return found.sort((a, b) => a.offset - b.offset).map(({ offset, phrase }) => ({ line: lineOf(offset), phrase }));
@@ -102,14 +111,20 @@ export function applyToolEdit(current, toolName, toolInput) {
   return null;
 }
 
-const lineAt = (markdown, offset) => markdown.slice(0, offset).split('\n').length;
+const lineAt = (markdown, offset) => lineNumbers(markdown)(offset);
+
+// The records that do not name one file beyond doubt, as itemRecords tells them, each with its
+// offset and first line.
+const unreadableRecords = markdown => itemRecords(markdown, fromMarkdown).filter(({ readable }) => !readable);
 
 // The findings of one copy of the roadmap, each a line under label: the words reporting finished
-// work, then the headings without a number of their own.
+// work, the headings without a number of their own, then the records the prompt readers cannot
+// read, which would let the prompt they mean be imported again.
 function findingsOf(label, markdown) {
   return [
     ...findCompletionLanguage(markdown).map(({ line, phrase }) => `${label}:${line}: "${phrase}"`),
     ...numberingProblems(markdown).map(({ start, line, problem }) => `${label}:${lineAt(markdown, start)}: "${line}" ${problem}`),
+    ...unreadableRecords(markdown).map(({ start, line }) => `${label}:${lineAt(markdown, start)}: "${line}" does not name one file beyond doubt; write it as \`Source: \` and the file name in a code span, with nothing after the span or whitespace and a note that holds no backtick`),
   ];
 }
 

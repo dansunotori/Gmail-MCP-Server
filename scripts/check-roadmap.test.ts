@@ -140,6 +140,80 @@ describe('check-roadmap.mjs', () => {
     expect(hook('Edit', { file_path: roadmap(), old_string: '- It works.', new_string: '- It works. Fixed.' })).toContain('"Fixed"');
   });
 
+  it('as a hook, names the line of a heading without an item number in a roadmap whose lines end in a lone carriage return', () => {
+    setWorking(clean);
+    const denied = hook('Write', { file_path: roadmap(), content: '# Roadmap\r\r## Notes\r\rIt is fixed.\r' });
+    expect(denied).toMatch(/ROADMAP\.md\D+3\b/);
+    expect(denied).toMatch(/ROADMAP\.md\D+5\b/);
+  });
+
+  it('as a hook, finds a word reporting finished work just before a code span in a roadmap that opens with a byte-order mark', () => {
+    setWorking(clean);
+    expect(hook('Write', { file_path: roadmap(), content: '﻿It is fixed`x` here.\n' })).toMatch(/ROADMAP\.md\D+1\b/);
+  });
+
+  it('as a hook, allows a word reporting finished work inside a code span in a roadmap that opens with a byte-order mark', () => {
+    setWorking(clean);
+    expect(hook('Write', { file_path: roadmap(), content: '﻿Run `y merged` here.\n' })).toBeUndefined();
+  });
+
+  it('as a hook, refuses an item record that names its file without a code span, naming its line', () => {
+    setWorking(clean);
+    const denied = hook('Write', { file_path: roadmap(), content: '# Roadmap\n\n## 1. Item\n\nSource: gmail-example.md\n' });
+    expect(denied).toMatch(/ROADMAP\.md\D+5\b/);
+  });
+
+  it('as a hook, refuses an item record that leaves a second reading of its file name, naming its line', () => {
+    setWorking(clean);
+    const records = [
+      // Text straight after the span, which a backtick in the file name may have closed early.
+      'Source: `gmail-a`b.md`',
+      'Source: `gmail-a`+b.md`',
+      'Source: `gmail-a`*b*.md`',
+      'Source: `gmail-quote-`<!--.md`',
+      'Source: `gmail-example.md`.',
+      // A backtick in the note, which may close a longer span from the record's opening backtick.
+      'Source: `gmail-a` b.md`',
+      'Source: `gmail-a` (see `b`)',
+    ];
+    for (const record of records) {
+      const denied = hook('Write', { file_path: roadmap(), content: `# Roadmap\n\n## 1. Item\n\n${record}\n` });
+      expect(denied, record).toMatch(/ROADMAP\.md\D+5\b/);
+    }
+  });
+
+  it('as a hook, allows a record with nothing after its span, or whitespace and a note without a backtick', () => {
+    setWorking(clean);
+    const records = [
+      '# Roadmap',
+      '',
+      '## 1. Ticked',
+      '',
+      'Source: ``gmail-a`b.md``',
+      '',
+      '## 2. Wrapped',
+      '',
+      'Source: `gmail-follow',
+      'up.md`',
+      '',
+      // The record directly under its heading, no blank line between.
+      '## 3. Tight',
+      'Source: `gmail-tight.md`',
+      '',
+      '## 4. Noted',
+      '',
+      'Source: `gmail-noted.md` (related: issue #48)',
+      '',
+      '## 7. Annotated',
+      '',
+      'Source: `gmail-annotated.md` <!-- related: issue #48 -->',
+      '',
+      '## 6. Empty',
+      '',
+    ].join('\n');
+    expect(hook('Write', { file_path: roadmap(), content: records })).toBeUndefined();
+  });
+
   it('as a hook, allows a clean edit, a write to another file and an edit that does not apply', () => {
     setWorking(clean);
     expect(hook('Edit', { file_path: roadmap(), old_string: '- It works.', new_string: '- It works offline.' })).toBeUndefined();

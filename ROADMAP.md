@@ -4,7 +4,7 @@ Work to implement, in order. Every change applies to the MCP tools and to the CL
 
 Do not renumber. Numbers are unique. Bug and code fixes precede coding and test machinery.
 
-<!-- highest item number: 57 -->
+<!-- highest item number: 63 -->
 
 ## 35. npm run verify resumes from a named step
 
@@ -57,10 +57,6 @@ Editing a file means an upstream `impact` call for each function the edit touche
 
 Showing that a test catches a fault in the code it covers means editing that code by hand one mutation at a time, running the test file and reverting each edit. Add StrykerJS with its vitest runner as devDependencies and `scripts/mutate.mjs`, run as `npm run mutate -- <source-file> <test-file>`, which mutates only that source file, runs only that test file against each mutant, prints each mutant the test did not detect (Stryker's `Survived` and `NoCoverage` statuses alike) with its status, file, line and replacement and the mutation score, and exits non-zero when there is one, leaving the working copy unchanged. Describe it in `AGENTS.md` beside the testing rules. Test that it exits 0 on a small source file whose test kills every mutant, exits 1 naming the mutant on one whose test lets a mutant survive and on one whose test never reaches a mutated line, and leaves the files as they were.
 
-## 58. check-roadmap refuses an item record the prompt readers cannot read as one file name
-
-`recordedNames` in `scripts/prompt-sources.mjs` reads an item's record, the paragraph that comes first after its heading, only as `Source: ` followed by a code span, and takes the file name CommonMark reads from that span. A record it cannot read that way is quietly passed over, and the prompt it means is imported again. Two cases: a paragraph that opens with `Source:` but holds no code span straight after it (`Source: gmail-example.md`), and a span closed early by a backtick in the file name, so that more of the name follows the span with no space or punctuation between (`Source: \`gmail-a\`b.md\``). Have `scripts/check-roadmap.mjs` (CI, the Write and Edit hook and the staged commit check) refuse an item whose opening paragraph opens with `Source:` in either of those cases, naming the line, reading items with `itemHeadingsOf` in `scripts/roadmap-items.mjs` and the record by the same rule as `recordedNames`. Test that it refuses both cases and passes, as the readers do, a record written by `sourceLine` (longer delimiters around a name holding backticks), a span that wraps onto a second line, a record directly under its heading, a record with a note after its span, and a final item with an empty body that `npm run roadmap:add` leaves at the end of the file.
-
 ## 59. A test holds the parser-free script modules to Node built-ins and other parser-free modules
 
 `scripts/prompt-sources.mjs` and `scripts/roadmap-items.mjs` must not import `mdast-util-from-markdown` or any other package. `prompts-pending` passes in a parser it finds for the script, the checkout or the main checkout, so it can still run in a linked worktree that has no `node_modules`. Only their header comments say so. Add a test that parses the import statements of each module named in one list in the test, follows its relative imports, and fails naming the module and the specifier when any of them imports something other than a `node:` or bare Node built-in or another listed module.
@@ -68,11 +64,3 @@ Showing that a test catches a fault in the code it covers means editing that cod
 ## 60. import-prompts reads the highest-number comment with the shared HIGHEST_COMMENT pattern
 
 `highestNumberIn` in `scripts/import-prompts.mjs` matches `<!-- highest item number: N -->` lines with its own regular expression, apart from `HIGHEST_COMMENT` in `scripts/roadmap-items.mjs`, which `roadmap-close` and `check-roadmap` read the comment with. The two read the same lines, but they can drift apart on what a comment line is, for instance on a byte-order mark or a line ending. Build `highestNumberIn`'s match of every comment line from `HIGHEST_COMMENT`'s pattern with the global flag, keeping the `## N.` heading lines it also counts. Behaviour stays the same, and the existing `importPrompts` and `roadmap-add` tests are the check.
-
-## 61. check-roadmap numbers the lines of its findings by every line ending CommonMark reads
-
-`scripts/check-roadmap.mjs` numbers the lines of its findings in two places, and both count only `\n`: `lineAt`, for headings without a number of their own, and the line table in `findCompletionLanguage`, for words that report finished work. The parser that finds both reads a lone `\r` as a line ending too, so in a roadmap whose lines end in `\r` every finding names line 1. `findCompletionLanguage` also slices the raw text with the parser's offsets, which leave out a leading byte-order mark, so in a roadmap that opens with one, the code spans it blanks out sit one character off. Number lines in one helper both findings use, counting `\r\n`, `\r` and `\n` each as one line ending, and move the offsets past a leading byte-order mark as `itemHeadingsOf` in `scripts/roadmap-items.mjs` does. Test it through `runHook` with a Write whose lines end in `\r`, holding a heading without an item number on line 3 and a word reporting finished work on line 5, expecting the findings to name lines 3 and 5. Test also a roadmap that opens with a byte-order mark and holds a word reporting finished work just after a code span, which is found, and one inside a code span, which is not.
-
-## 62. The recordedNames comment states the record rule without the blank-line argument
-
-The comment on `recordedNames` in `scripts/prompt-sources.mjs` says every item ROADMAP.md has held has a blank line after its heading line, so no record sits after a title continued under its heading. An ATX heading is one line by CommonMark's own rule, so a title never continues under it, and the readers take a record that sits directly under its heading (tested in `scripts/import-prompts.test.ts`). Rewrite the comment to state the rule as the code keeps it: the record is the first block after the heading, a paragraph opening with `Source: ` and a code span, wherever it starts. This is a comment-only change.
