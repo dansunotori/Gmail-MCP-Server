@@ -98,6 +98,13 @@
   "overrides": {
     "mammoth": {
       "argparse": "^2.0.1"
+    },
+    "html-to-text": {
+      "htmlparser2": "^12.0.0",
+      "dom-serializer": "^3.2.0",
+      "@selderee/plugin-htmlparser2": {
+        "domhandler": "^6.0.0"
+      }
     }
   },
   "devDependencies": {
