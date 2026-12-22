@@ -208,11 +208,19 @@ describe('importPrompts', () => {
     expect(roadmap).toContain('## 21. New item\n');
   });
 
+  it('numbers each of successive imports above the reservation of its own roadmap', () => {
+    write('gmail-new.md', '# New item\n\nBody.\n');
+    for (const [reserved, expected] of [[30, '31. New item'], [12, '13. New item'], [30, '31. New item']] as const) {
+      const { roadmap } = importPrompts({ promptsDir: dir, roadmap: `# Roadmap\n\n<!-- highest item number: ${reserved} -->\n`, imported: never });
+      expect(headingsOf(roadmap).map(({ text }) => text), String(reserved)).toEqual([expected]);
+    }
+  });
+
   it('numbers a new prompt above a highest-number comment that a Unicode line or paragraph separator ends', () => {
     write('gmail-new.md', '# New item\n\nBody.\n');
     for (const separator of [' ', ' ']) {
       const { roadmap } = importPrompts({ promptsDir: dir, roadmap: `# Roadmap\n\n<!-- highest item number: 60 -->${separator}\n`, imported: never });
-      expect(roadmap, JSON.stringify(separator)).toContain('## 61. New item\n');
+      expect(headingsOf(roadmap).map(({ text }) => text), JSON.stringify(separator)).toEqual(['61. New item']);
     }
   });
 

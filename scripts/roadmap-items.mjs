@@ -20,8 +20,17 @@ export const HIGHEST_COMMENT = commentLine('\\r\\n', 'u');
 
 // Every line any reader might take for such a comment, for the allocator, which must never give
 // a reserved number again: a line ending is also U+2028 or U+2029, as JavaScript's multiline
-// anchors take them.
-export const EVERY_RESERVATION = commentLine('\\r\\n\\p{Zl}\\p{Zp}', 'gu');
+// anchors take them. Kept private: matchAll reads it from a copy, so its lastIndex never carries
+// from one read to the next.
+const EVERY_RESERVATION = commentLine('\\r\\n\\p{Zl}\\p{Zp}', 'gu');
+
+// The numbers every line of markdown that any reader might take for a highest-number comment
+// records, in order.
+/**
+ * @param {string} markdown
+ * @returns {number[]}
+ */
+export const reservedNumbers = markdown => [...markdown.matchAll(EVERY_RESERVATION)].map(match => Number(match[1]));
 
 // The top-level `## ` headings of markdown, so a heading-like line in a code block is not one:
 // each with its offset in markdown, its source line, the item number it holds, undefined when

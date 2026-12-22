@@ -4,7 +4,7 @@ Work to implement, in order. Every change applies to the MCP tools and to the CL
 
 Do not renumber. Numbers are unique. Bug and code fixes precede coding and test machinery.
 
-<!-- highest item number: 64 -->
+<!-- highest item number: 65 -->
 
 ## 35. npm run verify resumes from a named step
 
@@ -56,7 +56,3 @@ Editing a file means an upstream `impact` call for each function the edit touche
 ## 56. npm run mutate runs mutation testing on one file with its tests
 
 Showing that a test catches a fault in the code it covers means editing that code by hand one mutation at a time, running the test file and reverting each edit. Add StrykerJS with its vitest runner as devDependencies and `scripts/mutate.mjs`, run as `npm run mutate -- <source-file> <test-file>`, which mutates only that source file, runs only that test file against each mutant, prints each mutant the test did not detect (Stryker's `Survived` and `NoCoverage` statuses alike) with its status, file, line and replacement and the mutation score, and exits non-zero when there is one, leaving the working copy unchanged. Describe it in `AGENTS.md` beside the testing rules. Test that it exits 0 on a small source file whose test kills every mutant, exits 1 naming the mutant on one whose test lets a mutant survive and on one whose test never reaches a mutated line, and leaves the files as they were.
-
-## 65. roadmap-items exports the reserved numbers of a roadmap as a function, not a stateful global regex
-
-`scripts/roadmap-items.mjs` exports `EVERY_RESERVATION`, a regular expression with the `g` flag, which `highestNumberIn` in `scripts/import-prompts.mjs` reads through `matchAll`. A global regular expression keeps `lastIndex` between calls, so a caller that used `.test` or `.exec` on the shared object would skip comments depending on what was read before. Export instead a function that returns the numbers every highest-number comment line of a roadmap records, built on the pattern kept private, and have `highestNumberIn` call it. Test it through `importPrompts`: successive imports, each against a roadmap of its own holding a different reservation, each number their prompt one above that roadmap's reservation; and through the exported function, which called twice on the same roadmap gives the same numbers.
