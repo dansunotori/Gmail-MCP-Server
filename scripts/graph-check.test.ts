@@ -1,4 +1,6 @@
+import { spawnSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
@@ -181,6 +183,50 @@ describe('runGraphCheck', () => {
     const { code, logged } = check(runner({ status: 0, stdout: `PARTIAL RESULT: x\n${CHANGED}` }).run);
     expect(code).toBe(1);
     expect(logged.at(-1)).toBe('graph:check: not a complete check: partial: a graph query failed, so changed symbols may be missing');
+  });
+
+  // The git and node calls a shell makes when it runs each indented line of the output a check
+  // printed, as [program, ...arguments]: the commands it gives stand on indented lines of their
+  // own. PATH holds only inert stand-ins for git and node, which record their arguments, so
+  // nothing else runs and nothing is rebuilt; a line the shell cannot run records nothing.
+  const commandsGiven = (logged: string[]) => {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-check-bin-'));
+    const record = path.join(bin, 'calls');
+    try {
+      for (const program of ['git', 'node']) {
+        fs.writeFileSync(path.join(bin, program), `#!/bin/sh\nprintf '%s\\0' ${program} "$@" >> "$RECORD"\nprintf '\\n' >> "$RECORD"\n`, { mode: 0o755 });
+      }
+      for (const line of logged.join('\n').split('\n').filter(text => /^\s+\S/.test(text))) {
+        spawnSync('/bin/sh', ['-c', line], { env: { PATH: bin, RECORD: record }, stdio: 'ignore' });
+      }
+      const calls = fs.existsSync(record) ? fs.readFileSync(record, 'utf8') : '';
+      return calls.split('\n').filter(Boolean).map(call => call.split('\0').slice(0, -1));
+    } finally {
+      fs.rmSync(bin, { recursive: true, force: true });
+    }
+  };
+  const REBUILD_FLAGS = ['analyze', '--index-only', '--force', '--no-parse-cache'];
+  const unmapped = [
+    'PARTIAL RESULT: changed-symbol or process mapping is incomplete. Do not read this as a clean pre-commit check.',
+    'No symbols mapped for changed source files: scripts/a.mjs. Rebuild the index and inspect the diff; retry alone may not resolve missing or out-of-range symbols.',
+    '',
+    CHANGED,
+  ].join('\n');
+
+  it('fails a result naming files no symbol maps to, giving the diff to inspect and the index rebuild with the runner given as commands a shell runs, whatever exit code detect-changes gives', () => {
+    for (const runnerPath of ['../main/.gitnexus/run.cjs', '/Main Checkout/.gitnexus/run.cjs']) {
+      for (const status of [1, 0]) {
+        const { code, logged } = check(runner({ status, stdout: unmapped }).run, true, runnerPath);
+        expect(code, `${runnerPath}, exit ${status}`).toBe(1);
+        expect(commandsGiven(logged), `${runnerPath}, exit ${status}`).toEqual([['git', 'diff', 'HEAD'], ['node', runnerPath, ...REBUILD_FLAGS]]);
+      }
+    }
+  });
+
+  it('gives no commands on a partial result that names no unmapped file, a complete one or a capped one', () => {
+    for (const stdout of [`PARTIAL RESULT: x\n${CHANGED}`, CHANGED, `LISTING CAPPED: the changed-symbol list was capped.\n${CHANGED}`]) {
+      expect(commandsGiven(check(runner({ status: 0, stdout }).run).logged), stdout).toEqual([]);
+    }
   });
 
   it('prints no flow steps on a low or medium rating', () => {

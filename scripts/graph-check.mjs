@@ -32,6 +32,15 @@ export function judgeDetectChanges(output) {
   return reasons;
 }
 
+// The line detect-changes adds to a partial result when it mapped none of a changed source file's
+// changes to a symbol, in English, the language it answers in by default.
+const UNMAPPED = /^No symbols mapped for changed source files: /m;
+
+// A path as one shell word: as it is when it holds only characters no shell treats specially, a
+// leading = among them in zsh, otherwise in single quotes, each single quote in it closed,
+// escaped and reopened.
+const shellWord = word => (/^[\w./@%+:,-][\w./@%+=:,-]*$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`);
+
 // An incremental refresh keeps the rows of unchanged files, and those can hold nodes whose id is
 // empty; impact on any of them walks upstream from all of them at once, so detect-changes rates
 // an unrelated change CRITICAL. Only a forced rebuild without the parse cache clears them.
@@ -129,8 +138,26 @@ export function runGraphCheck(run, log, runnerExists, runner = RUNNER) {
       return 1;
     }
   }
+  // When detect-changes names files it mapped none of the changes of to a symbol, what that means
+  // and what to inspect. The names stay in its own line above, not parsed here: it joins them
+  // with an unescaped ", ", names a rename by its destination only and translates the line with
+  // the locale, so a command built per file could name the wrong file or none. Such a file holds
+  // changes outside every symbol (comments between functions, say), which pass together with a
+  // change inside one of its symbols when it has any, or it has no symbols at all, as a source
+  // file renamed to another kind of file, or the index lacks its rows; which one it is, the diff
+  // shows, so the advice is given for each case rather than for the file.
+  // Each command it gives stands on an indented line of its own, so it can be copied and run.
+  const explainUnmapped = output => {
+    if (!UNMAPPED.test(output)) return;
+    log('graph:check: GitNexus mapped none of the changes in the files it names above to a symbol. Changes outside every symbol of a file that has symbols pass together with a change inside one of them; a file with no symbols (a source file renamed to another kind, say) fails this check whatever is rebuilt. The first command shows the changes; the second rebuilds the index, should it lack the files\' rows:');
+    log('  git diff HEAD');
+    log(`  node ${shellWord(runner)} ${REBUILD.join(' ')}`);
+  };
   const detect = step(DETECT, true);
-  if (detect.code !== 0) return detect.code;
+  if (detect.code !== 0) {
+    explainUnmapped(detect.stdout);
+    return detect.code;
+  }
   // The steps only inform the commit; a query that fails or answers unrecognisably is named and
   // leaves the exit code to detect-changes' answer.
   const labels = tracedFlows(detect.stdout);
@@ -153,6 +180,7 @@ export function runGraphCheck(run, log, runnerExists, runner = RUNNER) {
   }
   const reasons = judgeDetectChanges(detect.stdout);
   if (reasons.length > 0) {
+    explainUnmapped(detect.stdout);
     log(`graph:check: not a complete check: ${reasons.join('; ')}`);
     return 1;
   }
