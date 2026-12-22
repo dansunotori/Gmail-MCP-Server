@@ -208,6 +208,14 @@ describe('importPrompts', () => {
     expect(roadmap).toContain('## 21. New item\n');
   });
 
+  it('numbers a new prompt above a highest-number comment that a Unicode line or paragraph separator ends', () => {
+    write('gmail-new.md', '# New item\n\nBody.\n');
+    for (const separator of [' ', ' ']) {
+      const { roadmap } = importPrompts({ promptsDir: dir, roadmap: `# Roadmap\n\n<!-- highest item number: 60 -->${separator}\n`, imported: never });
+      expect(roadmap, JSON.stringify(separator)).toContain('## 61. New item\n');
+    }
+  });
+
   it('numbers a prompt imported after an uncommitted highest item was closed above that item, not with its number', () => {
     write('gmail-new.md', '# New item\n\nBody.\n');
     const closed = closeItem('# Roadmap\n\n## 1. First\n\nOne.\n\n## 2. Uncommitted\n\nTwo.\n', 2).markdown as string;

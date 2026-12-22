@@ -12,6 +12,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { headingText, historyOf, promptText, recordsOf, roadmapVersions, sourceLine, waitingPrompts } from './prompt-sources.mjs';
+import { EVERY_RESERVATION } from './roadmap-items.mjs';
 import { runDirectly } from './script-support.mjs';
 
 // The name of the probe item the read-back check appends; no prompt file is named so.
@@ -24,9 +25,9 @@ export { namedByCommitOnMain } from './prompt-sources.mjs';
 // included, among them the comment roadmap:close raises and the staged roadmap check reads, so a
 // number can be skipped but is never given twice.
 function highestNumberIn(markdown) {
-  const lines = markdown.replace(/^﻿/, '');
-  const numbers = [...lines.matchAll(/^(?:## (\d+)\.|<!-- highest item number: (\d+) -->$)/gm)].map(match => Number(match[1] ?? match[2]));
-  return Math.max(0, ...numbers);
+  const headings = [...markdown.replace(/^﻿/, '').matchAll(/^## (\d+)\./gm)].map(match => Number(match[1]));
+  const comments = [...markdown.matchAll(EVERY_RESERVATION)].map(match => Number(match[1]));
+  return Math.max(0, ...headings, ...comments);
 }
 
 // The next item number: one more than the highest number the roadmap holds or reserves and than

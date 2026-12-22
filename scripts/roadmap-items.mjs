@@ -6,12 +6,22 @@
 
 const NUMBERED = /^## (\d+)\. /;
 
-// The comment recording the highest item number the roadmap has held, so that a number closed
-// before any commit is still never given to another item: the first line that holds only
-// `<!-- highest item number: N -->`, the first line of the file read past a byte-order mark, a
-// line ending being any CommonMark reads (\n, \r or \r\n). The mark and the line ending stay
+// A line that holds only `<!-- highest item number: N -->`, the comment recording the highest
+// item number the roadmap has held, so that a number closed before any commit is still never
+// given to another item: the first line of the file read past a byte-order mark, or a line after
+// one of the line endings ends, before one of them or the end. The mark and the line ending stay
 // outside the match, so a replacement keeps them.
-export const HIGHEST_COMMENT = /(?<=^﻿?|[\r\n])<!-- highest item number: (\d+) -->(?=[\r\n]|$)/;
+const commentLine = (endings, flags) => new RegExp(`(?<=^\\u{FEFF}?|[${endings}])<!-- highest item number: (\\d+) -->(?=[${endings}]|$)`, flags);
+
+// The comment roadmap:close raises and the staged roadmap check reads: the first such line, a line
+// ending being one CommonMark reads (\n, \r or \r\n), so a comment set in prose after a Unicode
+// line separator, which CommonMark reads as part of that line, is not it.
+export const HIGHEST_COMMENT = commentLine('\\r\\n', 'u');
+
+// Every line any reader might take for such a comment, for the allocator, which must never give
+// a reserved number again: a line ending is also U+2028 or U+2029, as JavaScript's multiline
+// anchors take them.
+export const EVERY_RESERVATION = commentLine('\\r\\n\\p{Zl}\\p{Zp}', 'gu');
 
 // The top-level `## ` headings of markdown, so a heading-like line in a code block is not one:
 // each with its offset in markdown, its source line, the item number it holds, undefined when

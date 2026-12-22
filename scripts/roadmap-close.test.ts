@@ -56,6 +56,12 @@ describe('closeItem', () => {
       .toEqual({ markdown: '# Roadmap\r\n\r\n<!-- highest item number: 4 -->\r\n\r\n## 1. First\r\n\r\nOne.\r\n' });
   });
 
+  it('reads the recorded number from the comment line of its own, not from one a Unicode line separator sets in prose', () => {
+    const preamble = 'Note <!-- highest item number: 1 -->\n\n<!-- highest item number: 64 -->\n\n';
+    expect(closeItem(`${preamble}## 60. Sixty\n\nSix.\n\n## 61. Next\n\nOne.\n`, 60))
+      .toEqual({ markdown: `${preamble}## 61. Next\n\nOne.\n` });
+  });
+
   it('refuses an item that does not exist, naming the headings found', () => {
     const refused = closeItem(roadmap, 4);
     expect(refused.markdown).toBeUndefined();

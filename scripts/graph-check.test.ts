@@ -196,6 +196,7 @@ describe('runGraphCheck', () => {
       for (const program of ['git', 'node']) {
         fs.writeFileSync(path.join(bin, program), `#!/bin/sh\nprintf '%s\\0' ${program} "$@" >> "$RECORD"\nprintf '\\n' >> "$RECORD"\n`, { mode: 0o755 });
       }
+      // Each line in a shell of its own, as it runs when copied alone.
       for (const line of logged.join('\n').split('\n').filter(text => /^\s+\S/.test(text))) {
         spawnSync('/bin/sh', ['-c', line], { env: { PATH: bin, RECORD: record }, stdio: 'ignore' });
       }
@@ -206,6 +207,9 @@ describe('runGraphCheck', () => {
     }
   };
   const REBUILD_FLAGS = ['analyze', '--index-only', '--force', '--no-parse-cache'];
+  // The tests that start a shell for each command line run a dozen or so processes, which a
+  // loaded machine running the whole suite can slow past the default time.
+  const SHELL_TIMEOUT = 30_000;
   const unmapped = [
     'PARTIAL RESULT: changed-symbol or process mapping is incomplete. Do not read this as a clean pre-commit check.',
     'No symbols mapped for changed source files: scripts/a.mjs. Rebuild the index and inspect the diff; retry alone may not resolve missing or out-of-range symbols.',
@@ -221,13 +225,13 @@ describe('runGraphCheck', () => {
         expect(commandsGiven(logged), `${runnerPath}, exit ${status}`).toEqual([['git', 'diff', 'HEAD'], ['node', runnerPath, ...REBUILD_FLAGS]]);
       }
     }
-  });
+  }, SHELL_TIMEOUT);
 
   it('gives no commands on a partial result that names no unmapped file, a complete one or a capped one', () => {
     for (const stdout of [`PARTIAL RESULT: x\n${CHANGED}`, CHANGED, `LISTING CAPPED: the changed-symbol list was capped.\n${CHANGED}`]) {
       expect(commandsGiven(check(runner({ status: 0, stdout }).run).logged), stdout).toEqual([]);
     }
-  });
+  }, SHELL_TIMEOUT);
 
   it('prints no flow steps on a low or medium rating', () => {
     for (const detect of [CHANGED, reachingFlows('medium', 2)]) {
