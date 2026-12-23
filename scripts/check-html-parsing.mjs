@@ -25,9 +25,10 @@
 // the constructor or compile going anywhere but a call, an access by a key the source gives or the
 // operand of instanceof, a comparison or typeof (an alias, an argument, a class's base, bind), a
 // value typed Function, which may be the constructor, called, directly or through call or apply,
-// or going anywhere such, and a file that does not parse fail, as patterns
-// that cannot be read, and so does a tracked file that cannot be read, its permissions or a
-// directory's keeping it closed; the listed patterns of a file not read are not looked for. The
+// or going anywhere such, fail, as patterns that cannot be read; a tracked file that does not parse
+// fails at the place the parser stops, and so does one that cannot be read, its permissions or a
+// directory's keeping it closed (runSourceCheck in source-scan.mjs); the listed patterns of a file
+// not read are not looked for. The
 // standard library's declarations are always read, whatever a file directs. A value typed any builds what the checker cannot see, so it is read as the
 // constructor only when spelt RegExp. Each pattern gives one finding, naming each delimiter it
 // names.
@@ -36,8 +37,8 @@
 //                                         the current directory, *.test.ts aside: each finding on
 //                                         stderr; exit 0 when there is none, 1 when there is, 2
 //                                         when git cannot answer
-import { checkoutPathKind, processIo, runDirectly } from './script-support.mjs';
-import { applyListed, regexPatterns, rulesMet, sourceOf, sourceProgram } from './source-scan.mjs';
+import { processIo, runDirectly } from './script-support.mjs';
+import { patternFindings, runSourceCheck } from './source-scan.mjs';
 
 const RULES = [
   { name: '`<`, which opens an HTML tag', characters: ['<'] },
@@ -66,47 +67,15 @@ export const LISTED = [
 
 const ADVICE = 'convert HTML with html-to-text or turndown';
 
-// The findings of one file of program under root: one for each regular expression of its text that
-// names a delimiter, naming each it names, or cannot be read, with the declaration holding it and
-// its source text, or one where the file stops parsing.
-const findingsIn = (program, root, file) =>
-  regexPatterns(program, sourceOf(program, root, file)).flatMap(found => {
-    const met = rulesMet(found, RULES);
-    const finding = message => [{ file, within: found.within, literal: found.literal, unparsed: found.unparsed !== undefined, text: `${file}:${found.line}: ${message}; ${ADVICE}` }];
-    if (found.unparsed !== undefined) return finding(`the file does not parse (${found.unparsed}), so its regular expressions cannot be read`);
-    if (met === null) return finding('a regular expression the source does not give whole, or that does not compile, cannot be read');
-    return met.length === 0 ? [] : finding(`a regular expression names ${met.map(rule => rule.name).join(' and ')}, as a character it matches`);
-  });
-
 // The command line with io (processIo in script-support.mjs); returns the exit code.
-export function main(args, io) {
-  try {
-    const root = io.run('git', ['rev-parse', '--show-toplevel'], { cwd: io.cwd }).trim();
-    const files = io.run('git', ['ls-files', '-z', '--', 'src'], { cwd: root }).split('\0')
-      .filter(file => file.endsWith('.ts') && !file.endsWith('.test.ts'));
-    const kinds = new Map(files.map(file => [file, checkoutPathKind(root, file)]));
-    const regular = files.filter(file => kinds.get(file) === 'file');
-    const program = sourceProgram(root, regular);
-    const read = regular.filter(file => sourceOf(program, root, file) !== undefined);
-    const unread = files.filter(file => !read.includes(file));
-    const found = read.flatMap(file => findingsIn(program, root, file));
-    const unparsed = [...new Set(found.filter(finding => finding.unparsed).map(finding => finding.file))];
-    const findings = [
-      ...unread.map(file => {
-        if (kinds.get(file) === 'missing') return `${file}: tracked but missing from the working tree; restore it or stage its deletion`;
-        if (kinds.get(file) === 'other') return `${file}: tracked but not a regular file (a symbolic link, say), so it is not read; track the file itself`;
-        return `${file}: tracked but cannot be read (its permissions or a directory's, say), so it is not checked; make it readable`;
-      }),
-      ...applyListed(found, LISTED, [...unread, ...unparsed]),
-    ];
-    if (findings.length === 0) return 0;
-    io.stderr(`${findings.join('\n')}\n`);
-    return 1;
-  } catch (error) {
-    io.stderr(`check-html-parsing: ${error.message}\n`);
-    return 2;
-  }
-}
+export const main = (args, io) => runSourceCheck(io, {
+  name: 'check-html-parsing',
+  listing: ['ls-files', '-z', '--', 'src'],
+  candidate: file => file.endsWith('.ts') && !file.endsWith('.test.ts'),
+  scope: (program, root, read) => ({ files: read, findings: [] }),
+  findingsIn: (program, root, file) => patternFindings(program, root, file, RULES, ADVICE),
+  listed: LISTED,
+});
 
 if (runDirectly(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2), processIo);

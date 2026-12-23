@@ -6,6 +6,7 @@ import { toString } from 'mdast-util-to-string';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { highestNumberInRoadmapHistory, importPrompts, namedByCommitOnMain, runImport } from './import-prompts.mjs';
 import { closeItem } from './roadmap-close.mjs';
+import { headingTexts } from '../src/cli/test-fixtures.js';
 import { fixtureRepo, gitIn, roadmapRepo } from './git-fixture.js';
 
 const ROADMAP = '# Roadmap\n\nWork to implement, in order.\n\n## 7. Script to import prompts\n\nBody.\n\n## 12. Another item\n\nBody.\n';
@@ -228,7 +229,7 @@ describe('importPrompts', () => {
     write('gmail-new.md', '# New item\n\nBody.\n');
     const closed = closeItem('# Roadmap\n\n## 1. First\n\nOne.\n\n## 2. Uncommitted\n\nTwo.\n', 2).markdown as string;
     const { roadmap } = importPrompts({ promptsDir: dir, roadmap: closed, imported: never });
-    expect(roadmap.match(/^## .*$/gm)).toEqual(['## 1. First', '## 3. New item']);
+    expect(headingTexts(roadmap, 2)).toEqual(['1. First', '3. New item']);
   });
 
   it('refuses a prompt with no title line, naming the file', () => {

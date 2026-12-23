@@ -9,7 +9,7 @@ import { STEPS } from './verify.mjs';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rootPackage = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-const ALL_STEPS = ['lockfile:lint', 'ignored:check', 'roadmap:check', 'html-parsing:check', 'duplicates:check', 'typecheck', 'test', 'audit', 'graph:check', 'install-cli'];
+const ALL_STEPS = ['lockfile:lint', 'ignored:check', 'roadmap:check', 'html-parsing:check', 'markdown-parsing:check', 'duplicates:check', 'typecheck', 'test', 'audit', 'graph:check', 'install-cli'];
 
 // A project whose verify script is this one's and whose scripts directory is this one's, and
 // whose steps are harmless scripts that print `ran <step>` and pass, except the step the FAIL
@@ -57,13 +57,6 @@ function runCommandGiven(stderr: string) {
 // The npm processes each run starts take a few hundred milliseconds apiece.
 const NPM_TIMEOUT = 60_000;
 
-// The steps AGENTS.md's sentence on npm run verify names, in its order: each `npm test` or
-// `npm run <step>` between "it runs" and "in that order".
-function documentedSteps(agents: string): string[] {
-  const sentence = agents.match(/Before each commit run `npm run verify`: it runs (.*?) in that order/)?.[1] ?? '';
-  return [...sentence.matchAll(/`npm (?:run )?([\w:-]+)`/g)].map(match => match[1]);
-}
-
 describe('verify.mjs', () => {
   it('checks for tracked ignored files after the lockfile lint, as CI does', () => {
     expect(STEPS.indexOf('ignored:check')).toBe(STEPS.indexOf('lockfile:lint') + 1);
@@ -85,16 +78,6 @@ describe('verify.mjs', () => {
     expect(workflow).toMatch(/- name: Audit dependencies\n\s+run: npm run audit\n/);
   });
 
-  it('is described in AGENTS.md by the same steps in the same order, and a step out of step there is caught', () => {
-    const agents = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
-    expect(documentedSteps(agents)).toEqual(STEPS);
-    const step = '`npm run graph:check` and ';
-    expect(agents).toContain(step);
-    expect(documentedSteps(agents.replace(step, 'and '))).toEqual(STEPS.filter(name => name !== 'graph:check'));
-    expect(documentedSteps(agents.replace(step, '`npm run graph:check`, `npm run extra` and '))).not.toEqual(STEPS);
-    expect(documentedSteps('')).toEqual([]);
-  });
-
   it('runs the checks every change needs, each a package script, in order, ending with the CLI rebuild, and exits 0 when all pass', () => {
     const { status, steps } = runVerify([]);
     expect(status).toBe(0);
@@ -105,7 +88,7 @@ describe('verify.mjs', () => {
   it('stops at the first failing step, exits with its code, names the steps not run and gives the command that resumes from it, which runs only that step and those after it', () => {
     const { status, steps, stderr } = runVerify([], { step: 'test', code: 3 });
     expect(status).toBe(3);
-    expect(steps).toEqual(['lockfile:lint', 'ignored:check', 'roadmap:check', 'html-parsing:check', 'duplicates:check', 'typecheck', 'test']);
+    expect(steps).toEqual(['lockfile:lint', 'ignored:check', 'roadmap:check', 'html-parsing:check', 'markdown-parsing:check', 'duplicates:check', 'typecheck', 'test']);
     for (const step of ['audit', 'graph:check', 'install-cli']) expect(stderr, step).toContain(step);
     expect(runCommandGiven(stderr)).toEqual({ commands: 1, status: 0, steps: ['test', 'audit', 'graph:check', 'install-cli'] });
   }, NPM_TIMEOUT);

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { headingTexts } from '../src/cli/test-fixtures.js';
 import { highestNumberInRoadmapHistory } from './import-prompts.mjs';
 import { main } from './roadmap-add.mjs';
 import { closeItem } from './roadmap-close.mjs';
@@ -36,7 +37,7 @@ describe('roadmap-add.mjs', () => {
     const closed = closeItem(ROADMAP, 2).markdown as string;
     const added = add(['New'], closed);
     expect(added.printed).toEqual(['3']);
-    expect(added.roadmap.match(/^## .*$/gm)).toEqual(['## 1. First', '## 3. New']);
+    expect(headingTexts(added.roadmap, 2)).toEqual(['1. First', '3. New']);
   });
 
   it('numbers the item above a number only the git history holds', () => {

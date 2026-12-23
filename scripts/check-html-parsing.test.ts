@@ -4,8 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main } from './check-html-parsing.mjs';
-import { answeringRun, runMain, withoutInheritedGitEnv } from './git-fixture.js';
+import { runMain, withoutInheritedGitEnv } from './git-fixture.js';
 import { runCaptured } from './script-support.mjs';
+import { expectFiles, expectFindings, numbered, sourceCheck } from './source-check-fixture.js';
 
 withoutInheritedGitEnv();
 
@@ -22,49 +23,14 @@ const STAND_INS = {
   'src/gmail-batch.ts': listedIn('parseBatchResponse', '/^Content-ID:\\s*<response-(gmail-index-\\d+)>\\s*$/im'),
 };
 
-const dirs: string[] = [];
-const restricted: string[] = [];
+// The check run on files written to a directory of their own (sourceCheck).
+const check = sourceCheck(main, 'git ls-files -z -- src', STAND_INS);
+
+// Directories a case makes outside the check's, for a link to point into.
+const outsideDirs: string[] = [];
 afterAll(() => {
-  for (const entry of restricted) fs.chmodSync(entry, 0o755);
-  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of outsideDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
-
-// The check run in a directory holding files (path to text, null for a file the index lists but
-// the working tree lacks, or { link } for a symbolic link to that path), with git answering as if
-// it were the work tree root and its index listed those files and the stand-ins for the files the
-// check lists, unless files give them; modes sets a file's permissions.
-function check(files: Record<string, string | null | { link: string }>, modes: Record<string, number> = {}) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-html-parsing-')));
-  dirs.push(dir);
-  const all: Record<string, string | null | { link: string }> = { ...STAND_INS, ...files };
-  for (const [file, text] of Object.entries(all)) {
-    if (text === null) continue;
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    if (typeof text === 'string') fs.writeFileSync(path.join(dir, file), text);
-    else fs.symlinkSync(text.link, path.join(dir, file));
-  }
-  for (const [file, mode] of Object.entries(modes)) {
-    restricted.push(path.join(dir, file));
-    fs.chmodSync(path.join(dir, file), mode);
-  }
-  const git = answeringRun({
-    'git rev-parse --show-toplevel': `${dir}\n`,
-    'git ls-files -z -- src': Object.keys(all).map(file => `${file}\0`).join(''),
-  });
-  return runMain(main, [], git.run, dir);
-}
-
-// The lines of a source file, numbered from 1, as [line, text].
-const numbered = (lines: string[]) => lines.map((text, index) => [index + 1, text] as const);
-
-// Whether the check failed with exactly one finding at each line expected, read from the
-// `<file>:<line>:` each finding opens with: a case asserts where the check points, not how it
-// words or orders its findings.
-function expectFindings(result: { code: number; stderr: string }, file: string, lines: number[]) {
-  expect(result.code).toBe(1);
-  const locations = result.stderr.split('\n').filter(Boolean).map(finding => /^(.+?:\d+):/.exec(finding)?.[1] ?? finding);
-  expect(locations.sort()).toEqual(lines.map(line => `${file}:${line}`).sort());
-}
 
 const STRIP = "export const strip = (html: string) =>\n  html.replace(/<[^>]+>/g, ' ');\n";
 
@@ -250,57 +216,27 @@ describe('check-html-parsing.mjs', () => {
   });
 
   it('fails on a tracked source file missing from the working tree, naming it and nothing about the patterns listed in it', () => {
-    for (const file of [LISTED, 'src/gone.ts']) {
-      const failed = check({ [file]: null });
-      expect(failed.code, file).toBe(1);
-      const findings = failed.stderr.split('\n').filter(Boolean);
-      expect(findings, file).toHaveLength(1);
-      expect(findings[0], file).toContain(file);
-    }
+    for (const file of [LISTED, 'src/gone.ts']) expectFiles(check({ [file]: null }), [file]);
   });
 
   it('fails on a tracked source file under a directory that is a link or not a directory, and checks the other files', () => {
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-html-parsing-outside-')));
-    dirs.push(outside);
+    outsideDirs.push(outside);
     fs.writeFileSync(path.join(outside, 'plain.ts'), 'export const plain = 1;\n');
-    const linkedDir = check({ 'src/lib': { link: outside }, 'src/strip.ts': STRIP, 'src/lib/plain.ts': null });
-    expect(linkedDir.code).toBe(1);
-    const findings = linkedDir.stderr.split('\n').filter(Boolean);
-    expect(findings).toHaveLength(2);
-    expect(findings.some(finding => finding.includes('src/lib/plain.ts'))).toBe(true);
-    expect(findings.some(finding => finding.includes('src/strip.ts'))).toBe(true);
-    const fileDir = check({ 'src/lib': 'not a directory\n', 'src/strip.ts': STRIP, 'src/lib/plain.ts': null });
-    expect(fileDir.code).toBe(1);
-    const fileFindings = fileDir.stderr.split('\n').filter(Boolean);
-    expect(fileFindings).toHaveLength(2);
-    expect(fileFindings.some(finding => finding.includes('src/lib/plain.ts'))).toBe(true);
-    expect(fileFindings.some(finding => finding.includes('src/strip.ts'))).toBe(true);
+    expectFiles(check({ 'src/lib': { link: outside }, 'src/strip.ts': STRIP, 'src/lib/plain.ts': null }), ['src/lib/plain.ts', 'src/strip.ts']);
+    expectFiles(check({ 'src/lib': 'not a directory\n', 'src/strip.ts': STRIP, 'src/lib/plain.ts': null }), ['src/lib/plain.ts', 'src/strip.ts']);
   });
 
   it('fails on a tracked source file it cannot read, naming it, and checks the other files', () => {
-    const result = check({ 'src/locked.ts': 'export const locked = 1;\n', 'src/strip.ts': STRIP }, { 'src/locked.ts': 0o000 });
-    expect(result.code).toBe(1);
-    const findings = result.stderr.split('\n').filter(Boolean);
-    expect(findings).toHaveLength(2);
-    expect(findings.some(finding => finding.includes('src/locked.ts'))).toBe(true);
-    expect(findings.some(finding => finding.includes('src/strip.ts'))).toBe(true);
-    const closed = check({ 'src/closed/inside.ts': 'export const inside = 1;\n', 'src/strip.ts': STRIP }, { 'src/closed': 0o000 });
-    expect(closed.code).toBe(1);
-    const closedFindings = closed.stderr.split('\n').filter(Boolean);
-    expect(closedFindings).toHaveLength(2);
-    expect(closedFindings.some(finding => finding.includes('src/closed/inside.ts'))).toBe(true);
-    expect(closedFindings.some(finding => finding.includes('src/strip.ts'))).toBe(true);
+    expectFiles(check({ 'src/locked.ts': 'export const locked = 1;\n', 'src/strip.ts': STRIP }, { 'src/locked.ts': 0o000 }), ['src/locked.ts', 'src/strip.ts']);
+    expectFiles(check({ 'src/closed/inside.ts': 'export const inside = 1;\n', 'src/strip.ts': STRIP }, { 'src/closed': 0o000 }), ['src/closed/inside.ts', 'src/strip.ts']);
   });
 
   it('fails on a tracked source path that is not a regular file', () => {
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-html-parsing-outside-')));
-    dirs.push(outside);
+    outsideDirs.push(outside);
     fs.writeFileSync(path.join(outside, 'plain.ts'), 'export const plain = 1;\n');
-    const failed = check({ 'src/linked.ts': { link: path.join(outside, 'plain.ts') } });
-    expect(failed.code).toBe(1);
-    const findings = failed.stderr.split('\n').filter(Boolean);
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toContain('src/linked.ts');
+    expectFiles(check({ 'src/linked.ts': { link: path.join(outside, 'plain.ts') } }), ['src/linked.ts']);
   });
 
   it('fails on a listed pattern gone from its file, naming the file', () => {

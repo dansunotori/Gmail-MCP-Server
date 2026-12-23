@@ -6,6 +6,10 @@ Do not renumber. Numbers are unique. Bug and code fixes precede coding and test 
 
 <!-- highest item number: 68 -->
 
+## 69. instruction files
+
+Every instruction file here not verifiably written for humans, must be rewritten using writing-for-agents skill's strict rules. Do it in one go. This must be codified and enforced for future agents, too.
+
 ## 38. npm run field:trace names every surface that carries a result field
 
 A request to confirm a result field across the server means checking by hand the MCP tool descriptions and output schemas in `src/tools.ts`, the CLI `--help` text in `src/cli/commands.ts`, the README command table, the code that sets the field and the tests that assert it. Add `scripts/field-trace.mjs`, run as `npm run field:trace -- <field>`, which reads the tracked files and prints, for that field, each MCP tool whose description or output schema names it, each CLI whose help names it, whether the README command table names it, each source line outside tests that sets it, and each test file that asserts it, and exits non-zero with the missing surfaces named when a tool or CLI that `src/cli/result-field-docs.test.ts` maps the field to does not document it. Describe it in `AGENTS.md`. Test the output for a field every surface carries and the failure for one a CLI's help leaves out.
@@ -13,29 +17,6 @@ A request to confirm a result field across the server means checking by hand the
 ## 40. npm run release:status reports whether a commit is pushed, passed CI on origin and is the build the linked CLIs run
 
 A consumer asking whether a change is released and installed means checking by hand that the commit is on `origin/main`, that its CI run passed, and that the `gmail-*` links in `~/.local/bin` point at this checkout's `dist` built from that commit. Plain `gh run list` resolves to the `upstream` remote, so it lists another repository's runs. Add `scripts/release-status.mjs`, run as `npm run release:status -- [<rev>]` (`HEAD` when left out), which fetches `origin`, resolves the revision to a full hash, and prints one line each for: whether `origin/main` contains it; the conclusion of its CI runs on the `origin` repository, passed explicitly with `--repo` as `scripts/ci-watch.mjs` derives it from `origin`; and each CLI that `install-cli` links, naming where its link points and whether `dist` was built from that commit. Have `npm run build` (or `install-cli`) write the hash it built from into `dist`, so the script can compare it. Exit non-zero naming each part that fails. Describe it in `AGENTS.md`. Test it with a commit that is not on `origin/main`, with a CI run that failed, and with a link that points outside the checkout.
-
-## 52. A check refuses hand-written Markdown parsing in code that reads the repository's Markdown files
-
-Markdown is read only by a parser (unified with `remark-parse` and `remark-gfm`, or `mdast-util-from-markdown`); a regular expression or string test over Markdown structure in code that reads the repository's Markdown is a hand-written parser. Add `scripts/check-markdown-parsing.mjs`, run as `npm run markdown-parsing:check` in CI and in `npm run verify` beside the other quick checks.
-
-It covers two kinds of tracked `.ts` and `.mjs` file:
-- every file that loads a `.md` file, by a literal path or one built from a constant or a helper's argument, as `read('README.md')` in `src/cli/command-list-parity.test.ts` builds `path.join(root, file)` for `readFileSync`;
-- every file such a file imports to parse Markdown text, such as item 51's shared reader.
-
-It fails, naming each file and line, on any of these:
-- a regular expression literal or `new RegExp` string that matches a heading (`^#`, `^ {0,3}#`), a table row (`^\|`, `^\s*\|`), a fence (three backticks or tildes) or an HTML comment (`<!--`);
-- a `startsWith` or `endsWith` call whose argument opens with `#`, `|` or a fence.
-
-Code there that matches source text by design is listed in the check, each entry naming the file, the rule and the reason, and the check fails on an entry whose rule is gone. Before writing the list, read each rule the first run reports. One that reads a parsed document's structure moves onto the parse, its tests kept passing. One that reads something else stays, with its reason:
-- `highestNumberIn` in `scripts/import-prompts.mjs` counts every `## N.` heading line and highest-number comment line of the roadmap and of each committed version, a fenced example's included, by design: an item number may be skipped but never given twice, and the comment `roadmap:close` raises and the staged roadmap check reads is always among them; its tests that recover a deleted item's number, a number a merge resolution brought in, a reservation after a byte-order mark and a number a fenced example shows stay;
-- the heading rewrite in `scripts/import-prompts.mjs` tells an ATX heading from a setext one by its source, which the parsed node does not record; its exact-output test for both spellings stays.
-
-Describe the check in `AGENTS.md`. Test that it passes on the tree once item 51 is done, and that it fails, naming the file and line, in three cases:
-- a file reading `README.md` through a `read` helper as the parity test does, holding `line.startsWith('| ')`;
-- a file reading it that holds `/^#{2,3} /`;
-- a module such a file imports that holds the same lines.
-
-Test that it passes on a file holding them that reads no `.md` file and is imported by none that does, and that it fails on a listed entry whose rule is gone from its file.
 
 ## 55. npm run impact runs GitNexus upstream impact on every function of a file in one command
 

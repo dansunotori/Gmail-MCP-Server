@@ -38,6 +38,9 @@ jobs:
       - name: Check src converts HTML only through libraries
         run: npm run html-parsing:check
 
+      - name: Check code reading Markdown reads it through the parser
+        run: npm run markdown-parsing:check
+
       - name: Check for duplicated code
         run: npm run duplicates:check
 

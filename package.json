@@ -40,6 +40,7 @@
     "roadmap:check": "node scripts/check-roadmap.mjs",
     "roadmap:check:staged": "node scripts/check-roadmap.mjs --staged",
     "html-parsing:check": "node scripts/check-html-parsing.mjs",
+    "markdown-parsing:check": "node scripts/check-markdown-parsing.mjs",
     "roadmap:close": "node scripts/roadmap-close.mjs",
     "roadmap:add": "node scripts/roadmap-add.mjs",
     "prompts:pending": "node scripts/prompts-pending.mjs",

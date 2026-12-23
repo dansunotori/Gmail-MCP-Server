@@ -119,6 +119,12 @@ describe('check-roadmap.mjs', () => {
     'git cat-file --batch': head === null ? 'HEAD:ROADMAP.md missing\n' : `${'a'.repeat(40)} blob ${Buffer.byteLength(head)}\n${head}\n`,
   });
   const cli = (args: string[], git = answeringRun(), cwd = dir) => runMain(main, args, git.run, cwd);
+  // The staged check of a staged roadmap against HEAD's, the working copy the one given, else the
+  // staged one.
+  const stagedAgainst = (staged: string, head: string, working = staged) => {
+    setWorking(working);
+    return cli(['--staged'], gitWithStaged(staged, head));
+  };
   // The hook reads the project from CLAUDE_PROJECT_DIR, which a run inside a Claude Code session
   // inherits pointing at this repository; it is passed as dir here.
   const hook = (toolName: string, toolInput: Record<string, unknown>, cwd = dir) =>
@@ -286,12 +292,49 @@ describe('check-roadmap.mjs', () => {
     expect(failed.stderr).toContain('ROADMAP.md:7: "## 1. Again" repeats item number 1');
   });
 
+  it('fails a roadmap with a ## heading whose number roadmap:close cannot close, zero or written with a leading zero, naming each', () => {
+    setWorking('# Roadmap\n\n## 0. Bare\n\n## 00. Zero\n\n## 07. Padded\n\n## 8. Plain\n');
+    const failed = cli([roadmap()]);
+    expect(failed.code).toBe(1);
+    for (const location of [/ROADMAP\.md\D+3\b/, /ROADMAP\.md\D+5\b/, /ROADMAP\.md\D+7\b/]) expect(failed.stderr).toMatch(location);
+    expect(failed.stderr).not.toMatch(/ROADMAP\.md\D+9\b/);
+  });
+
   it('--staged refuses a staged roadmap dropping an item HEAD holds above the number its comment records, naming it and roadmap:close', () => {
     setWorking(handClosed5);
     const failed = cli(['--staged'], gitWithStaged(handClosed5, items));
     expect(failed.code).toBe(1);
     expect(failed.stderr).toContain('ROADMAP.md (staged) drops "## 5. Fifth", which ROADMAP.md (HEAD) holds, while its highest-number comment records 4');
     expect(failed.stderr).toContain('npm run roadmap:close -- 5');
+  });
+
+  it('--staged refuses a staged roadmap holding an item under another number than the working copy gives it', () => {
+    const working = `${items}\n## 7. Seventh\n\nSeven.\n`;
+    const failed = stagedAgainst(`${items}\n## 6. Seventh\n\nSeven.\n`, items, working);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain('7. Seventh');
+    expect(failed.stderr).toContain('roadmap:close -- 7');
+  });
+
+  it.each([
+    ['written two ways', '05. Other work'],
+    ['written the same way twice', '5. Again'],
+  ])('--staged refuses a staged roadmap dropping one of two items HEAD holds under one number %s, and passes once its comment records the number', (_, dropped) => {
+    const legacy = `${items}\n## ${dropped}\n\nAlso five.\n`;
+    const failed = stagedAgainst(items, legacy);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain(dropped);
+    expect(failed.stderr).not.toContain('5. Fifth');
+    const recorded = items.replace('highest item number: 4', 'highest item number: 5');
+    expect(stagedAgainst(recorded, legacy)).toEqual({ code: 0, stderr: '' });
+  });
+
+  it('--staged names the item a staged roadmap drops of two HEAD holds under one number, the other kept whichever comes first', () => {
+    const legacy = `${items}\n## 5. Again\n\nAlso five.\n`;
+    const failed = stagedAgainst(items.replace('## 5. Fifth\n\nFive.', '## 5. Again\n\nAlso five.'), legacy);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain('5. Fifth');
+    expect(failed.stderr).not.toContain('5. Again');
   });
 
   it('as a commit hook, refuses a staged roadmap dropping an item only the working copy holds', () => {

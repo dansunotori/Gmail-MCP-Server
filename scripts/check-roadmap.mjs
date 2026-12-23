@@ -2,7 +2,7 @@
 // Refuses text reporting finished work in ROADMAP.md, which holds open items only (AGENTS.md:
 // no changelogs, history or reports in the repository): a word list over the file's prose, code
 // blocks and inline code spans not checked. Also refuses a `## ` heading that holds no item
-// number or repeats one, an item's `Source:` record the prompt readers cannot read as one file
+// number, holds one roadmap:close cannot close (zero, or written with a leading zero) or repeats one, an item's `Source:` record the prompt readers cannot read as one file
 // name (itemRecords in prompt-sources), and a staged ROADMAP.md that drops an item the working copy or HEAD
 // holds without its highest-number comment recording the item's number, as roadmap:close does,
 // so that number is never given to another item.
@@ -25,7 +25,7 @@ import { itemHeadings, numberingProblems, recordedHighest } from './roadmap-clos
 import { processIo, readBatch, runDirectly } from './script-support.mjs';
 
 const ROADMAP = 'ROADMAP.md';
-const RULE = `${ROADMAP} lists open work only, each item under a "## N." heading holding a number of its own`;
+const RULE = `${ROADMAP} lists open work only, each item under a "## N." heading holding a number of its own, from 1 without a leading zero`;
 
 const PATTERNS = [
   /\bfixed\b/gi,
@@ -183,19 +183,52 @@ function readCopy(label, read) {
 const unreadable = copy => (copy.error === undefined ? [] : [`${copy.label}: cannot be read: ${copy.error}`]);
 const ownFindings = copy => (typeof copy.markdown === 'string' ? findingsOf(copy.label, copy.markdown) : unreadable(copy));
 
-// The items the copies hold that the staged copy drops while its highest-number comment records
-// less than their number, each named once with the first copy holding it.
+// The items the copies hold that the staged copy does not, numbered above the number its
+// highest-number comment records, each named once by its heading with the first copy holding it.
+// The guard keeps a number from being given to another item, and the numbering allocator never
+// gives a number a roadmap holds, so an item is its number: whichever item the staged copy holds a
+// number under, the number stays out of reach, and a number the staged copy no longer holds must
+// be recorded. Each item of a copy takes one item of the staged copy: all the items first take a
+// staged heading identical to theirs, then those left one whose number is written the same way,
+// then one whose number has the same value, so that of two items a copy holds under one number
+// (`5. Fifth` and `5. Again`, or `5` and `05`, which the numbering check refuses in the staged and
+// working copies but an older HEAD may hold), the staged copy keeping one drops the other, and the
+// one it keeps is never named. A dropped item can be put back and closed with roadmap:close
+// only when its number is written without a leading zero and the staged copy holds no item under
+// that number, since roadmap:close refuses a padded number and a number two headings hold; any
+// other is recorded by raising the highest-number comment to its number, keeping the staged items.
 function unrecordedRemovals(staged, copies) {
   if (typeof staged.markdown !== 'string') return [];
-  const kept = new Set(itemHeadings(staged.markdown).map(heading => heading.number));
+  const kept = itemHeadings(staged.markdown).filter(heading => heading.number !== undefined);
   const recorded = recordedHighest(staged.markdown);
+  const pairings = [
+    (candidate, heading) => candidate.line === heading.line,
+    (candidate, heading) => candidate.number === heading.number,
+    (candidate, heading) => Number(candidate.number) === Number(heading.number),
+  ];
+  const named = new Set();
   const found = [];
   for (const { label, markdown } of copies.filter(copy => typeof copy.markdown === 'string')) {
-    for (const { number, line } of itemHeadings(markdown)) {
-      if (number === undefined || kept.has(number) || Number(number) <= recorded) continue;
-      kept.add(number);
-      found.push(`${staged.label} drops "${line}", which ${label} holds, while its highest-number comment records ${recorded}: ` +
-        `stage ${ROADMAP} with the item, or put it back and close it with npm run roadmap:close -- ${number}`);
+    const headings = itemHeadings(markdown).filter(heading => heading.number !== undefined);
+    const untaken = [...kept];
+    const paired = new Set();
+    for (const pairs of pairings) {
+      for (const heading of headings) {
+        const index = paired.has(heading) ? -1 : untaken.findIndex(candidate => pairs(candidate, heading));
+        if (index === -1) continue;
+        untaken.splice(index, 1);
+        paired.add(heading);
+      }
+    }
+    for (const { number: written, line } of headings.filter(heading => !paired.has(heading))) {
+      const number = Number(written);
+      if (number <= recorded || named.has(line)) continue;
+      named.add(line);
+      const closable = written === String(number) && !kept.some(candidate => Number(candidate.number) === number);
+      const recovery = closable
+        ? `stage ${ROADMAP} with the item, or put it back and close it with npm run roadmap:close -- ${number}`
+        : `raise its highest-number comment to ${number}, which records the number, keeping the items the staged copy holds`;
+      found.push(`${staged.label} drops "${line}", which ${label} holds, while its highest-number comment records ${recorded}: ${recovery}`);
     }
   }
   return found;

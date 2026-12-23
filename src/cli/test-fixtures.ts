@@ -56,6 +56,11 @@ export function parse(markdown: string): Root {
 // sees the image.
 export const textOf = (node: Nodes) => toString(node, { includeImageAlt: false });
 
+// The text of each top-level heading of markdown at depth, in order, as parse reads it: a closing
+// run of # left out where CommonMark drops it.
+export const headingTexts = (markdown: string, depth: number) =>
+  parse(markdown).children.flatMap(node => (node.type === 'heading' && node.depth === depth ? [textOf(node)] : []));
+
 // The body rows of every GFM table in markdown whose header cells read header, in order, each cell's
 // text trimmed.
 export function gfmTableRows(markdown: string, header: string[]): TableRow[] {
