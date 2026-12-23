@@ -1,27 +1,18 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import type { Nodes, Root } from 'mdast';
-import { headingRange } from 'mdast-util-heading-range';
-import { toString } from 'mdast-util-to-string';
-import remarkGfm from 'remark-gfm';
-import remarkParse from 'remark-parse';
-import { unified } from 'unified';
-import { remove } from 'unist-util-remove';
+import type { Nodes } from 'mdast';
 import { SKIP, visit } from 'unist-util-visit';
 import { describe, expect, it } from 'vitest';
 import { getToolByName } from '../tools.js';
 import { COMMANDS } from './commands.js';
 import { readResultSections } from './common.js';
+import { edit, type Entry, readmeRows, readRepoFile, specSections, textOf } from './test-fixtures.js';
 
 // An optional field a read result can carry is written by hand in four places: the command's
 // --help, its MCP tool's description, the command's row of the README's command table and the
 // command's section of the CLI spec. This test keeps the four in step with what each command
 // emits.
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const README = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-const SPEC = fs.readFileSync(path.join(root, 'docs/gmail-cli-spec.md'), 'utf8');
+const README = readRepoFile('README.md');
+const SPEC = readRepoFile('docs/gmail-cli-spec.md');
 
 const MESSAGE_FIELDS = ['htmlBody', 'htmlBodyError', 'plainBodyError', 'calendarMethod', 'calendarReply', 'calendarFailures'];
 
@@ -34,35 +25,7 @@ const EMITTED: Record<string, string[]> = {
   'gmail-batch-fetch-window': ['htmlBody', 'htmlBodyError', 'plainBodyError', 'calendarMethod', 'calendarReply'],
 };
 
-// The documents are parsed as GitHub renders them, by unified with remark-parse and remark-gfm, so a
-// fenced or indented code block, closed or running to the end of the document, holds no row,
-// section or heading, a table counts only with its delimiter row, and a heading's closing run of #
-// goes only where CommonMark drops it. The tree is then cut to what a reader sees in a row or
-// section: raw HTML, comments included, is dropped, and so is a footnote definition, which GitHub
-// shows apart from the text or not at all; each table row is cut to its header's cell count, as GFM
-// drops the cells past it; a footnote reference, which renders as a marker, and a hard break and a
-// line ending inside a code span, which render as a space, become a space.
-function parse(markdown: string): Root {
-  const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown);
-  // Without cascade, so a heading or table cell that held only a comment stays, empty, where it
-  // is: a section boundary and a cell position are kept.
-  remove(tree, { cascade: false }, ['html', 'footnoteDefinition']);
-  visit(tree, node => {
-    if (node.type === 'break' || node.type === 'footnoteReference') Object.assign(node, { type: 'text', value: ' ' });
-  });
-  visit(tree, 'inlineCode', node => {
-    node.value = node.value.replace(/\r\n?|\n/g, ' ');
-  });
-  visit(tree, 'table', table => {
-    const width = table.children[0]?.children.length ?? 0;
-    for (const row of table.children) row.children.splice(width);
-  });
-  return tree;
-}
-
-// The text of a node as mdast-util-to-string gives it, an image's alt text left out, since a reader
-// sees the image.
-const textOf = (node: Nodes) => toString(node, { includeImageAlt: false });
+// The documents are read by test-fixtures.ts, as GitHub renders them.
 
 // The content of each code span in nodes.
 function codeSpans(nodes: Nodes[]): string[] {
@@ -85,46 +48,6 @@ function fieldText(nodes: Nodes[]): string {
     });
   }
   return runs.join(' ');
-}
-
-// A command one document documents: the name its row's first cell or its section's heading gives,
-// and the nodes of the row's cells or of the section.
-type Entry = { name: string; nodes: Nodes[] };
-
-const COMMAND_TABLE_HEADER = ['Command', 'MCP tool', 'Prints'];
-
-// Each row of the README's command tables, the GFM tables whose header cells read Command, MCP tool
-// and Prints: each body row whose first cell opens with a code span, space before it aside, named by
-// the span's first word. Every row is returned, a command's second row included.
-function readmeRows(readme: string): Entry[] {
-  const rows: Entry[] = [];
-  visit(parse(readme), 'table', table => {
-    const [header, ...body] = table.children;
-    if ((header?.children ?? []).map(cell => textOf(cell).trim()).join('\n') !== COMMAND_TABLE_HEADER.join('\n')) return;
-    for (const row of body) {
-      const opening = row.children[0]?.children.find(child => !(child.type === 'text' && child.value.trim() === ''));
-      if (opening?.type === 'inlineCode') rows.push({ name: opening.value.trim().split(/\s+/)[0], nodes: row.children });
-    }
-  });
-  return rows;
-}
-
-// Each command section of the CLI spec: a top-level level-three heading whose text is one word, a
-// command name whether or not COMMANDS holds it, and the nodes mdast-util-heading-range gives for
-// it, up to the next heading of level three or above. A heading of several words, or of none, opens
-// no command section, though it ends the one before. Every section is returned, a command's second
-// section included.
-function specSections(spec: string): Entry[] {
-  const tree = parse(spec);
-  const sections: Entry[] = [];
-  for (const heading of tree.children) {
-    const name = heading.type === 'heading' && heading.depth === 3 ? textOf(heading).trim() : '';
-    if (!/^\S+$/.test(name)) continue;
-    headingRange(tree, (_text, candidate) => candidate === heading, (_start, nodes) => {
-      sections.push({ name, nodes });
-    });
-  }
-  return sections;
 }
 
 // What a reader sees in each row or section of a command, as [place, text], each occurrence on
@@ -212,11 +135,6 @@ const DOC_SPEC = `# Spec\n\n## Commands\n\n${A_HEADING}\n\n${A_BODY}\n\n### tool
 const DOC_COMMANDS: CommandHeadings[] = [{ name: 'tool-a', headings: ['Result fields:', 'Result fields of --auth:'] }, { name: 'tool-b', headings: [] }];
 const AUTH = 'Result fields of --auth:';
 
-// The document with one literal line or span changed; a change that finds nothing fails its case.
-function edit(text: string, from: string, to: string): string {
-  expect(text).toContain(from);
-  return text.replace(from, to);
-}
 // The command and heading each gap names, as "command: heading", without order or repeats: a case
 // asserts only these, not how a gap is worded.
 const named = (gaps: HeadingGap[]) => [...new Set(gaps.map(gap => `${gap.command}: ${gap.heading}`))].sort();
