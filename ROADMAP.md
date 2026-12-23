@@ -4,11 +4,7 @@ Work to implement, in order. Every change applies to the MCP tools and to the CL
 
 Do not renumber. Numbers are unique. Bug and code fixes precede coding and test machinery.
 
-<!-- highest item number: 65 -->
-
-## 66. Upgrade hono to 4.13.26 or later, clearing the open low-severity advisory
-
-`npm audit` reports GHSA-fchq-xxfc-3c5m against `hono` below 4.13.26, which `@modelcontextprotocol/sdk` and `@hono/node-server` pull in, with a fix `npm audit fix` applies without a breaking change. Move the lockfile to a `hono` at 4.13.26 or later, keeping `npm run verify` passing, so that `npm audit` reports no advisory.
+<!-- highest item number: 66 -->
 
 ## 67. npm run prompts:pending names a missing prompts directory instead of printing nothing
 
