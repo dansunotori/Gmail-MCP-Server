@@ -102,7 +102,7 @@ describe('verify.mjs', () => {
     for (const step of steps) expect(rootPackage.scripts[step], step).toBeDefined();
   }, NPM_TIMEOUT);
 
-  it('stops at the first failing step, exits with its code, names the steps not run and gives the command that resumes from it', () => {
+  it('stops at the first failing step, exits with its code, names the steps not run and gives the command that resumes from it, which runs only that step and those after it', () => {
     const { status, steps, stderr } = runVerify([], { step: 'test', code: 3 });
     expect(status).toBe(3);
     expect(steps).toEqual(['lockfile:lint', 'ignored:check', 'roadmap:check', 'duplicates:check', 'typecheck', 'test']);
@@ -115,12 +115,6 @@ describe('verify.mjs', () => {
     expect(status).toBe(1);
     expect(steps).toEqual(['install-cli']);
     expect(runCommandGiven(stderr)).toEqual({ commands: 1, status: 0, steps: ['install-cli'] });
-  }, NPM_TIMEOUT);
-
-  it('with --from <step> runs only that step and those after it', () => {
-    const { status, steps } = runVerify(['--from', 'graph:check']);
-    expect(status).toBe(0);
-    expect(steps).toEqual(['graph:check', 'install-cli']);
   }, NPM_TIMEOUT);
 
   it('refuses a step it does not hold, exiting 2, naming it and every step it holds and running none', () => {

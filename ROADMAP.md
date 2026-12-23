@@ -4,15 +4,11 @@ Work to implement, in order. Every change applies to the MCP tools and to the CL
 
 Do not renumber. Numbers are unique. Bug and code fixes precede coding and test machinery.
 
-<!-- highest item number: 66 -->
+<!-- highest item number: 68 -->
 
 ## 67. npm run prompts:pending names a missing prompts directory instead of printing nothing
 
 With no argument, `scripts/prompts-pending.mjs` prints nothing when `../figaro-pa-predecessor/docs/prompts` is missing, which a reader takes for "nothing pending" unless they know the rule. Make it print one line naming the directory it looked for and saying it is missing, still exiting 0 and still printing nothing in `--session-start` mode, where a missing directory is ordinary. Rewrite the passage in `AGENTS.md` that states this behaviour. Test the line for a missing default directory and the silence in `--session-start` mode.
-
-## 68. The process-starting tests of verify.test.ts and graph-check.test.ts do not run at the same time
-
-`scripts/verify.test.ts` runs `npm run verify` with the real npm in a fixture project and starts 34 npm processes in a suite run: 10 for the full passing run, 7 for the run that fails at `test` and 5 for its printed resume command, 4 for the signal case and its resume command, 3 for `--from graph:check` and 5 for the refused arguments. The shell-per-line tests of `scripts/graph-check.test.ts` have run past their 30 second limit when the full suite ran both files at once. Configure vitest so these two files never run at the same time as each other, the rest of the suite still running in parallel, and fold the `--from graph:check` case into the resume-command test, whose run already shows that `--from` runs the failed step and those after it, bringing the count to 31 with every other assertion kept. Test nothing new; `npm run verify` passing with both files in the suite is the check.
 
 ## 38. npm run field:trace names every surface that carries a result field
 
