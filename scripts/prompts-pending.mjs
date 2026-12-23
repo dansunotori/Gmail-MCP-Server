@@ -99,14 +99,18 @@ function directoryAt(dir) {
   }
 }
 
-const NO_PARSER = `prompts:pending: ${PARSER}, the Markdown parser, is installed neither for this script, nor in this checkout, nor in the main checkout, so no prompt is listed; run npm ci\n`;
+// The one report of a prompts directory that cannot be listed: its path and what directoryAt found
+// there ('missing', 'not a directory' or an error code), so every such state reads alike.
+const noPromptsDirectory = (dir, found) => `prompts:pending: no prompts directory ${dir}: ${found}\n`;
+
+const NO_PARSER =`prompts:pending: ${PARSER}, the Markdown parser, is installed neither for this script, nor in this checkout, nor in the main checkout, so no prompt is listed; run npm ci\n`;
 
 const noMainCheckout = gitDir => `prompts:pending: git gives the git dir ${gitDir} in place of the main checkout, as the repository keeps its git dir apart from it, so the default prompts directory beside the main checkout cannot be found; pass the prompts directory\n`;
 
 // The script run with args from the directory cwd: its exit code, stdout and stderr. With no
-// argument it reads the default prompts directory and says nothing when that directory is
-// missing, so the SessionStart hook is silent on a machine without it; a path given that is not a
-// directory is an error. When it cannot list, with no Markdown parser or no main checkout to find
+// argument it reads the default prompts directory and, when that directory is missing, names it
+// and says so, exiting 0, except for the SessionStart hook, which is silent on a machine without
+// it; a path given that is not a directory is an error. When it cannot list, with no Markdown parser or no main checkout to find
 // the default directory by, it says why: on stdout with exit 0 for the SessionStart hook, whose
 // stdout is the session's context, and on stderr with a non-zero exit otherwise.
 /**
@@ -124,12 +128,12 @@ export async function pendingMain(args, cwd, { sessionStart = false } = {}) {
     if ('unknown' in main) return cannot(noMainCheckout(main.unknown), 2);
     promptsDir = path.resolve(main.path, DEFAULT_PROMPTS_DIR);
     const found = directoryAt(promptsDir);
-    if (found === 'missing') return { exitCode: 0, stdout: '', stderr: '' };
-    if (found !== 'directory') return cannot(`prompts:pending: no prompts directory ${promptsDir}: ${found}\n`, 2);
+    if (found === 'missing') return { exitCode: 0, stdout: sessionStart ? '' : noPromptsDirectory(promptsDir, found), stderr: '' };
+    if (found !== 'directory') return cannot(noPromptsDirectory(promptsDir, found), 2);
   } else {
     promptsDir = path.resolve(cwd, args[0]);
     const found = directoryAt(promptsDir);
-    if (found !== 'directory') return { exitCode: 2, stdout: '', stderr: `prompts:pending: no prompts directory ${promptsDir}: ${found}\n` };
+    if (found !== 'directory') return { exitCode: 2, stdout: '', stderr: noPromptsDirectory(promptsDir, found) };
   }
   const pending = await pendingPrompts(root, promptsDir);
   if (pending === null) return cannot(NO_PARSER, 1);

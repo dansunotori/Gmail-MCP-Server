@@ -6,10 +6,6 @@ Do not renumber. Numbers are unique. Bug and code fixes precede coding and test 
 
 <!-- highest item number: 68 -->
 
-## 67. npm run prompts:pending names a missing prompts directory instead of printing nothing
-
-With no argument, `scripts/prompts-pending.mjs` prints nothing when `../figaro-pa-predecessor/docs/prompts` is missing, which a reader takes for "nothing pending" unless they know the rule. Make it print one line naming the directory it looked for and saying it is missing, still exiting 0 and still printing nothing in `--session-start` mode, where a missing directory is ordinary. Rewrite the passage in `AGENTS.md` that states this behaviour. Test the line for a missing default directory and the silence in `--session-start` mode.
-
 ## 38. npm run field:trace names every surface that carries a result field
 
 A request to confirm a result field across the server means checking by hand the MCP tool descriptions and output schemas in `src/tools.ts`, the CLI `--help` text in `src/cli/commands.ts`, the README command table, the code that sets the field and the tests that assert it. Add `scripts/field-trace.mjs`, run as `npm run field:trace -- <field>`, which reads the tracked files and prints, for that field, each MCP tool whose description or output schema names it, each CLI whose help names it, whether the README command table names it, each source line outside tests that sets it, and each test file that asserts it, and exits non-zero with the missing surfaces named when a tool or CLI that `src/cli/result-field-docs.test.ts` maps the field to does not document it. Describe it in `AGENTS.md`. Test the output for a field every surface carries and the failure for one a CLI's help leaves out.

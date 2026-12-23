@@ -186,9 +186,35 @@ describe('pendingMain with no argument', () => {
     }
   });
 
-  it('says nothing when the default prompts directory is missing', async () => {
+  it('names the default prompts directory it looked for when that directory is missing, exiting 0, in a line that does not read as an empty directory\'s', () => {
+    const prompts = path.join(parent, 'figaro-pa-predecessor', 'docs', 'prompts');
+    const run = () => runScript(path.join(SCRIPTS, 'prompts-pending.mjs'), [], { cwd: worktree, env: isolatedEnv });
+    fs.rmSync(path.join(prompts, 'gmail-pending.md'));
+    const empty = run();
+    expect(empty.code).toBe(0);
+    expect(empty.stderr).toBe('');
+    expect(empty.stdout.trim()).toBe('no pending prompts');
     fs.rmSync(path.join(parent, 'figaro-pa-predecessor'), { recursive: true, force: true });
-    expect(await pendingMain([], worktree)).toEqual({ exitCode: 0, stdout: '', stderr: '' });
+    const listed = run();
+    expect(listed.code).toBe(0);
+    expect(listed.stderr).toBe('');
+    const lines = listed.stdout.split('\n').filter(line => line !== '');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(prompts);
+    // `missing` is the state token AGENTS.md documents for this line, checked as `no pending
+    // prompts` is above and as the refusals below check EACCES and ENOTDIR.
+    expect(lines[0]).toContain('missing');
+    expect(listed.stdout.trim()).not.toBe(empty.stdout.trim());
+  });
+
+  it('as the SessionStart hook, prints nothing when the default prompts directory is missing, exiting 0', () => {
+    fs.rmSync(path.join(parent, 'figaro-pa-predecessor'), { recursive: true, force: true });
+    const listed = runScript(path.join(SCRIPTS, 'prompts-pending.mjs'), ['--session-start'], {
+      cwd: main,
+      env: { ...isolatedEnv, CLAUDE_PROJECT_DIR: main },
+      input: JSON.stringify({ cwd: worktree }),
+    });
+    expect(listed).toMatchObject({ code: 0, stdout: '', stderr: '' });
   });
 
   it('refuses, naming it and the reason, a default prompts directory it may not reach, and a given one', async () => {

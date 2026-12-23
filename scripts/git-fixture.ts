@@ -2,7 +2,7 @@
 // command line does, and a scripted command runner for the scripts that take one. git runs in the
 // repositories without any repository location the test run inherits (git sets GIT_DIR and others
 // when it runs a hook), so a test never reaches the checkout it runs from.
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -105,10 +105,7 @@ export const cleanMain: Record<string, { status?: number; stdout?: string }> = {
 
 // The script run by node with args, input on stdin: its exit code, stdout and stderr.
 export function runScript(script: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; input?: string }) {
-  try {
-    return { code: 0, stdout: execFileSync('node', [script, ...args], { ...options, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }), stderr: '' };
-  } catch (error) {
-    const failed = error as { status: number; stdout: string; stderr: string };
-    return { code: failed.status, stdout: failed.stdout, stderr: failed.stderr };
-  }
+  const result = spawnSync('node', [script, ...args], { ...options, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+  if (result.error) throw result.error;
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
