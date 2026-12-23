@@ -37,6 +37,11 @@
 //                                         the current directory, *.test.ts aside: each finding on
 //                                         stderr; exit 0 when there is none, 1 when there is, 2
 //                                         when git cannot answer
+//   node scripts/check-html-parsing.mjs --json   the same check and exit codes, the findings on
+//                                         stdout as one JSON array of { file, copy, line, kind,
+//                                         text }: copy null, line null for a finding about a whole
+//                                         file, kind pattern, unreadable, unparsed or stale-entry,
+//                                         text the line stderr gives without the option
 import { processIo, runDirectly } from './script-support.mjs';
 import { patternFindings, runSourceCheck } from './source-scan.mjs';
 
@@ -68,7 +73,7 @@ export const LISTED = [
 const ADVICE = 'convert HTML with html-to-text or turndown';
 
 // The command line with io (processIo in script-support.mjs); returns the exit code.
-export const main = (args, io) => runSourceCheck(io, {
+export const main = (args, io) => runSourceCheck(args, io, {
   name: 'check-html-parsing',
   listing: ['ls-files', '-z', '--', 'src'],
   candidate: file => file.endsWith('.ts') && !file.endsWith('.test.ts'),

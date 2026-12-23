@@ -1,16 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main } from './check-html-parsing.mjs';
-import { runMain, withoutInheritedGitEnv } from './git-fixture.js';
-import { runCaptured } from './script-support.mjs';
-import { expectFiles, expectFindings, numbered, sourceCheck } from './source-check-fixture.js';
+import { withoutInheritedGitEnv } from './git-fixture.js';
+import { expectFailed, expectFiles, expectFindings, expectPassed, findingsOf, itPassesOnTheTrackedTree, numbered, sourceCheck } from './source-check-fixture.js';
 
 withoutInheritedGitEnv();
 
-const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LISTED = 'src/reply-all-helpers.ts';
 
 // Stand-ins for the files the check lists a pattern of, each holding that pattern alone in the
@@ -37,6 +34,27 @@ const STRIP = "export const strip = (html: string) =>\n  html.replace(/<[^>]+>/g
 describe('check-html-parsing.mjs', () => {
   it('fails on a regular expression that matches an HTML tag in source code, naming its file and line', () => {
     expectFindings(check({ 'src/strip.ts': STRIP }), 'src/strip.ts', [2]);
+  });
+
+  it('with --json, gives a pattern finding on stdout as its file, line, kind and the text it prints on stderr without the option, with the same exit code', () => {
+    const result = check({ 'src/strip.ts': STRIP });
+    expectFailed(result, [{ file: 'src/strip.ts', copy: null, line: 2, kind: 'pattern', text: expect.any(String) }]);
+    expect(check({ 'src/strip.ts': STRIP }, {}, [])).toEqual({ code: 1, stderr: `${findingsOf(result)[0].text}\n`, stdout: '' });
+  });
+
+  it('with --json, gives a file it cannot read as an unreadable finding about the whole file', () => {
+    const result = check({ 'src/locked.ts': 'export const locked = 1;\n' }, { 'src/locked.ts': 0o000 });
+    expectFailed(result, [{ file: 'src/locked.ts', copy: null, line: null, kind: 'unreadable', text: expect.any(String) }]);
+  });
+
+  it('with --json, gives a file that does not parse as an unparsed finding at the line where it stops', () => {
+    const result = check({ 'src/unterminated.ts': 'export const plain = 1;\nconst pattern = /g' });
+    expectFailed(result, [{ file: 'src/unterminated.ts', copy: null, line: 2, kind: 'unparsed', text: expect.any(String) }]);
+  });
+
+  it('with --json, gives a listed pattern gone from its file as a stale-entry finding about the whole file', () => {
+    const result = check({ [LISTED]: 'export const none = 1;\n' });
+    expectFailed(result, [{ file: LISTED, copy: null, line: null, kind: 'stale-entry', text: expect.any(String) }]);
   });
 
   it('fails on a RegExp string that matches a character reference, naming its file and line', () => {
@@ -151,7 +169,7 @@ describe('check-html-parsing.mjs', () => {
       "const isToken = (kind: TokenKind) => kind === TokenKind.RegExp || kind === TokenKind['RegExp'];",
       '',
     ].join('\n');
-    expect(check({ 'src/strip.test.ts': STRIP, 'src/near.ts': near })).toEqual({ code: 0, stderr: '' });
+    expectPassed(check({ 'src/strip.test.ts': STRIP, 'src/near.ts': near }));
   });
 
   it('fails on a tag written out with attributes, a pattern in parentheses or a type assertion, and one that does not compile, invalid flags included', () => {
@@ -196,13 +214,13 @@ describe('check-html-parsing.mjs', () => {
 
   it('lets a listed pattern stand only as the one occurrence listed: two in its function both fail, and one in another function fails', () => {
     const listedOnce = 'export function parseEmailAddresses(value: string) {\n  return value.match(/<([^>]+)>/);\n}\n';
-    expect(check({ [LISTED]: listedOnce })).toEqual({ code: 0, stderr: '' });
+    expectPassed(check({ [LISTED]: listedOnce }));
     const twice = 'export function parseEmailAddresses(value: string) {\n  const stripped = value.replace(/<([^>]+)>/, "");\n  return value.match(/<([^>]+)>/);\n}\n';
     expectFindings(check({ [LISTED]: twice }), LISTED, [2, 3]);
     const elsewhere = `${listedOnce}export const strip = (html: string) => html.replace(/<([^>]+)>/, '');\n`;
     expectFindings(check({ [LISTED]: elsewhere }), LISTED, [4]);
     const wrapped = 'export const parseEmailAddresses = ((value: string) => value.match(/<([^>]+)>/)) as (value: string) => RegExpMatchArray | null;\n';
-    expect(check({ [LISTED]: wrapped })).toEqual({ code: 0, stderr: '' });
+    expectPassed(check({ [LISTED]: wrapped }));
   });
 
   it('fails on a source file that does not parse, naming the line where it stops, and nothing about a pattern listed in it', () => {
@@ -239,13 +257,5 @@ describe('check-html-parsing.mjs', () => {
     expectFiles(check({ 'src/linked.ts': { link: path.join(outside, 'plain.ts') } }), ['src/linked.ts']);
   });
 
-  it('fails on a listed pattern gone from its file, naming the file', () => {
-    const failed = check({ [LISTED]: 'export const none = 1;\n' });
-    expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain(LISTED);
-  });
-
-  it('passes on the tracked tree', () => {
-    expect(runMain(main, [], runCaptured, repo)).toEqual({ code: 0, stderr: '' });
-  });
+  itPassesOnTheTrackedTree(main);
 });

@@ -1,14 +1,9 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { checkWith, main } from './check-markdown-parsing.mjs';
-import { runMain, withoutInheritedGitEnv } from './git-fixture.js';
-import { runCaptured } from './script-support.mjs';
-import { expectFindings, expectLocations, sourceCheck } from './source-check-fixture.js';
+import { withoutInheritedGitEnv } from './git-fixture.js';
+import { expectFailed, expectFindings, expectLocations, expectPassed, findingsOf, itPassesOnTheTrackedTree, sourceCheck } from './source-check-fixture.js';
 
 withoutInheritedGitEnv();
-
-const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // The check run on files written to a directory of their own (sourceCheck), with no exception
 // list, so that a case reads only the files it gives; the check's own list is read on the tracked
@@ -48,6 +43,23 @@ const HAND_PARSER = [
 describe('check-markdown-parsing.mjs', () => {
   it('fails on a startsWith call opening with a table row in a file reading README.md, naming its file and line', () => {
     expectFindings(check({ 'scripts/reader.test.ts': readerWith("export const rows = lines.filter(line => line.startsWith('| '));") }), 'scripts/reader.test.ts', [6]);
+  });
+
+  it('with --json, gives a startsWith call opening with a table row as a string-test finding at its line, the text being what stderr prints without the option', () => {
+    const files = { 'scripts/reader.test.ts': readerWith("export const rows = lines.filter(line => line.startsWith('| '));") };
+    const result = check(files);
+    expectFailed(result, [{ file: 'scripts/reader.test.ts', copy: null, line: 6, kind: 'string-test', text: expect.any(String) }]);
+    expect(check(files, {}, [])).toEqual({ code: 1, stderr: `${findingsOf(result)[0].text}\n`, stdout: '' });
+  });
+
+  it('with --json, gives an import() and a require call whose module the source does not give as computed-import findings at their lines', () => {
+    const result = check({ 'scripts/reader.test.ts': readerWith("const helper = './rows.js';\nexport const rows = await import(helper);\nexport const more = require(helper);") });
+    expectFailed(result, [7, 8].map(line => ({ file: 'scripts/reader.test.ts', copy: null, line, kind: 'computed-import', text: expect.any(String) })));
+  });
+
+  it('with --json, gives a listed text naming Markdown other than as a path that its file does not write as a stale-entry finding about the whole file', () => {
+    const result = checkUnnamed({ 'scripts/formats.ts': "export const FORMATS = ['txt'];\n" });
+    expectFailed(result, [{ file: 'scripts/formats.ts', copy: null, line: null, kind: 'stale-entry', text: expect.any(String) }]);
   });
 
   it('fails on a startsWith call opening with a table row whose later arguments are spread, directly or through call', () => {
@@ -170,7 +182,7 @@ describe('check-markdown-parsing.mjs', () => {
 
   it('leaves out of the scope a file whose only Markdown text its list of texts naming Markdown other than as a path gives, and fails on an entry whose text or file is gone', () => {
     const formats = "export const FORMATS = ['txt', 'md'];\nexport const headings = (text: string) => text.split(/^#{2,3} /m);\n";
-    expect(checkUnnamed({ 'scripts/formats.ts': formats })).toEqual({ code: 0, stderr: '' });
+    expectPassed(checkUnnamed({ 'scripts/formats.ts': formats }));
     expectFindings(check({ 'scripts/formats.ts': formats }), 'scripts/formats.ts', [2]);
     expectLocations(checkUnnamed({ 'scripts/formats.ts': "export const FORMATS = ['txt'];\n" }), ['scripts/formats.ts']);
     expectLocations(checkUnnamed({ 'scripts/other.ts': 'export const other = 1;\n' }), ['scripts/formats.ts']);
@@ -233,12 +245,75 @@ describe('check-markdown-parsing.mjs', () => {
     expectFindings(check({ 'scripts/reader.test.ts': readerWith("const helper = './rows.js';\nexport const rows = await import(helper);") }), 'scripts/reader.test.ts', [7]);
   });
 
+  it('fails on a require call in a file reading README.md whose path the source does not give, in a TypeScript or a JavaScript file, naming its file and line', () => {
+    expectLocations(check({
+      'scripts/reader.test.ts': readerWith("const helper = './rows.js';\nexport const rows = require(helper);"),
+      'scripts/reader.mjs': "const document = 'README.md';\nconst helper = './rows.js';\nexport const rows = (require)(helper);\n",
+    }), ['scripts/reader.test.ts:7', 'scripts/reader.mjs:3']);
+  });
+
+  it('fails on a module.require call in a file reading README.md whose path the source does not give, naming its file and line', () => {
+    expectFindings(check({ 'scripts/reader.test.ts': readerWith("const helper = './rows.js';\nexport const rows = (module.require)(helper);") }), 'scripts/reader.test.ts', [7]);
+  });
+
+  it('fails on a call of what a createRequire() call returns, imported under its own name, another or with its module, whose path the source does not give', () => {
+    const calling = (binding: string, loader: string) => readerWith(`import ${binding} from 'node:module';\nconst helper = './rows.js';\nexport const rows = ${loader}(helper);`);
+    expectLocations(check({
+      'scripts/named.test.ts': calling('{ createRequire }', 'createRequire(import.meta.url)'),
+      'scripts/aliased.test.ts': calling('{ createRequire as makeRequire }', '(makeRequire(import.meta.url))'),
+      'scripts/namespace.test.ts': calling('* as nodeModule', 'nodeModule.createRequire(import.meta.url)'),
+    }), ['scripts/named.test.ts:8', 'scripts/aliased.test.ts:8', 'scripts/namespace.test.ts:8']);
+  });
+
+  it('fails on a call of a name a const binds to a createRequire() call, require included, whose path the source does not give', () => {
+    const calling = (name: string) => readerWith(`import { createRequire } from 'node:module';\nconst ${name} = (createRequire(import.meta.url));\nconst helper = './rows.js';\nexport const rows = ${name}(helper);`);
+    expectLocations(check({ 'scripts/load.test.ts': calling('load'), 'scripts/require.test.ts': calling('require') }), ['scripts/load.test.ts:9', 'scripts/require.test.ts:9']);
+  });
+
+  it('fails on a call of a loader made by a createRequire destructured from what require or import() gives, under its own name or another', () => {
+    const calling = (...lines: string[]) => readerWith([...lines, "const helper = './rows.js';", 'export const rows = load(helper);'].join('\n'));
+    expectLocations(check({
+      'scripts/required.test.ts': calling("const { createRequire } = require('node:module');", 'const load = createRequire(__filename);'),
+      'scripts/imported.test.ts': calling("const { 'createRequire': make } = await import('node:module');", 'const load = make(import.meta.url);'),
+    }), ['scripts/required.test.ts:9', 'scripts/imported.test.ts:9']);
+  });
+
+  it('fails on a call of a loader made by a createRequire destructured by a key in brackets that the source gives whole', () => {
+    const calling = (key: string) => readerWith(`const { [${key}]: make } = await import('node:module');\nconst load = make(import.meta.url);\nconst helper = './rows.js';\nexport const rows = load(helper);`);
+    expectLocations(check({
+      'scripts/keyed.test.ts': calling("'createRequire'"),
+      'scripts/joined.test.ts': calling("('create' + 'Require')"),
+    }), ['scripts/keyed.test.ts:9', 'scripts/joined.test.ts:9']);
+  });
+
+  it('fails on a call of module.require or of what a createRequire member returns, the member written as a key in brackets', () => {
+    const calling = (loader: string) => readerWith(`import * as nodeModule from 'node:module';\nconst helper = './rows.js';\nexport const rows = ${loader}(helper);`);
+    expectLocations(check({
+      'scripts/member.test.ts': calling("module['require']"),
+      'scripts/maker.test.ts': calling("nodeModule['createRequire'](import.meta.url)"),
+    }), ['scripts/member.test.ts:8', 'scripts/maker.test.ts:8']);
+  });
+
+  it('follows each loader called with a string, or a `+` of strings, to the module it names, each a module of its own, and reports nothing about the call', () => {
+    const loading = (...lines: string[]) => readerWith(["import { createRequire } from 'node:module';", ...lines].join('\n'));
+    expectLocations(check({
+      'scripts/bare.test.ts': loading("export const rows = require('./bare-rows.js');"),
+      'scripts/bare-rows.ts': HAND_PARSER,
+      'scripts/member.test.ts': loading("export const rows = module.require('./' + 'member-rows.js');"),
+      'scripts/member-rows.ts': HAND_PARSER,
+      'scripts/made.test.ts': loading("export const rows = createRequire(import.meta.url)('./made-rows.js');"),
+      'scripts/made-rows.ts': HAND_PARSER,
+      'scripts/bound.test.ts': loading('const load = createRequire(import.meta.url);', "export const rows = load(('./bound-rows.js'));"),
+      'scripts/bound-rows.ts': HAND_PARSER,
+    }), ['bare', 'member', 'made', 'bound'].flatMap(form => [`scripts/${form}-rows.ts:2`, `scripts/${form}-rows.ts:3`]));
+  });
+
   it('passes on hand parsing in a file that names no Markdown file outside its comments and that no file reading one imports', () => {
     const result = check({
       'scripts/rows.ts': `// Rows of the tables of README.md.\n${HAND_PARSER}`,
       'scripts/reader.test.ts': readerWith('export const count = lines.length;'),
     });
-    expect(result).toEqual({ code: 0, stderr: '' });
+    expectPassed(result);
   });
 
   it('fails on a tracked file that does not parse, though it names no Markdown file and none reading one imports it, naming its file and line', () => {
@@ -246,19 +321,16 @@ describe('check-markdown-parsing.mjs', () => {
   });
 
   it('passes on a pattern its exception list names by file, declaration and source text', () => {
-    expect(checkListed({ 'scripts/listed.mjs': listedSource('/[$`\\\\]/.test(quoted)') })).toEqual({ code: 0, stderr: '' });
+    expectPassed(checkListed({ 'scripts/listed.mjs': listedSource('/[$`\\\\]/.test(quoted)') }));
   });
 
   it('fails on a listed entry whose pattern is gone from its file, naming the file and the pattern', () => {
     const result = checkListed({ 'scripts/listed.mjs': listedSource("quoted.includes('$')") });
-    expect(result.code).toBe(1);
-    for (const name of ['scripts/listed.mjs', '/[$`\\\\]/', 'plainWords']) expect(result.stderr).toContain(name);
+    expectFailed(result, [{ file: 'scripts/listed.mjs', copy: null, line: null, kind: 'stale-entry', text: expect.any(String) }]);
+    for (const name of ['/[$`\\\\]/', 'plainWords']) expect(findingsOf(result)[0].text).toContain(name);
   });
 
-  // The tree's every .ts and .mjs file goes through the type checker, which takes some seconds.
-  it('passes on the tracked tree', () => {
-    expect(runMain(main, [], runCaptured, repo)).toEqual({ code: 0, stderr: '' });
-  }, 60_000);
+  itPassesOnTheTrackedTree(main);
 
   it('fails on a regular expression that finds a heading inside a lookaround, as a split into sections does', () => {
     const splits = ["export const sections = read('README.md').split(/(?=^## )/m);", "export const after = read('README.md').split(/(?<=^#{2} .*\\n)/m);"].join('\n');

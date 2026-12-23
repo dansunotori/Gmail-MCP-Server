@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main } from './check-ignored.mjs';
-import { answeringRun, runMain } from './git-fixture.js';
+import { answeringRun, expectGitFailure, runMain } from './git-fixture.js';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -37,11 +37,11 @@ describe('check-ignored.mjs', () => {
   });
 
   it('passes a clean listing and a .gitignore without repeats', () => {
-    expect(check('node_modules/\ndist/\n')).toEqual({ code: 0, stderr: '' });
+    expect(check('node_modules/\ndist/\n')).toEqual({ code: 0, stderr: '', stdout: '' });
   });
 
   it('exits 2 naming the failure when git cannot answer', () => {
     const git = answeringRun({ 'git rev-parse --show-toplevel': new Error('not a git repository') });
-    expect(runMain(main, [], git.run, os.tmpdir())).toEqual({ code: 2, stderr: 'check-ignored: not a git repository\n' });
+    expectGitFailure(runMain(main, [], git.run, os.tmpdir()), 'not a git repository');
   });
 });

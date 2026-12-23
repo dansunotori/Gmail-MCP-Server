@@ -11,6 +11,12 @@ import { runCaptured } from './script-support.mjs';
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check-roadmap.mjs');
 const phrases = (markdown: string) => findCompletionLanguage(markdown).map((finding: { phrase: string }) => finding.phrase);
 
+// Whether actual holds exactly the expected values, each once, in whatever order.
+function expectInAnyOrder(actual: unknown[], expected: unknown[]) {
+  expect(actual).toHaveLength(expected.length);
+  expect(actual).toEqual(expect.arrayContaining(expected));
+}
+
 // Items 1, 2 and 5, the comment recording 4, and the same roadmap with item 5 deleted by hand.
 const items = '# Roadmap\n\n<!-- highest item number: 4 -->\n\n## 1. First\n\nOne.\n\n## 2. Second\n\nTwo.\n\n## 5. Fifth\n\nFive.\n';
 const handClosed5 = items.replace('\n## 5. Fifth\n\nFive.\n', '');
@@ -119,11 +125,18 @@ describe('check-roadmap.mjs', () => {
     'git cat-file --batch': head === null ? 'HEAD:ROADMAP.md missing\n' : `${'a'.repeat(40)} blob ${Buffer.byteLength(head)}\n${head}\n`,
   });
   const cli = (args: string[], git = answeringRun(), cwd = dir) => runMain(main, args, git.run, cwd);
+  // The command line run with --json, which writes nothing to stderr: its exit code and the
+  // findings its stdout gives.
+  const json = (args: string[], git = answeringRun(), cwd = dir) => {
+    const { code, stderr, stdout } = cli([...args, '--json'], git, cwd);
+    expect(stderr).toBe('');
+    return { code, findings: JSON.parse(stdout) as Array<{ file: string; copy: string | null; line: number | null; kind: string; text: string; heldBy?: string }> };
+  };
   // The staged check of a staged roadmap against HEAD's, the working copy the one given, else the
   // staged one.
   const stagedAgainst = (staged: string, head: string, working = staged) => {
     setWorking(working);
-    return cli(['--staged'], gitWithStaged(staged, head));
+    return json(['--staged'], gitWithStaged(staged, head));
   };
   // The hook reads the project from CLAUDE_PROJECT_DIR, which a run inside a Claude Code session
   // inherits pointing at this repository; it is passed as dir here.
@@ -134,11 +147,42 @@ describe('check-roadmap.mjs', () => {
 
   it('passes a clean roadmap and fails one reporting finished work, naming the line and phrase', () => {
     setWorking(clean);
-    expect(cli([roadmap()]).code).toBe(0);
+    expect(json([roadmap()])).toEqual({ code: 0, findings: [] });
     fs.appendFileSync(roadmap(), '\nThis is shipped.\n');
-    const failed = cli([roadmap()]);
+    expect(json([roadmap()])).toEqual({ code: 1, findings: [{ file: roadmap(), copy: null, line: 9, kind: 'finished-work', text: expect.stringContaining('shipped') }] });
+  });
+
+  it('with --json, before or after the file, gives a word reporting finished work on stdout as its file, line, kind and the text it prints on stderr without the option, with the same exit code', () => {
+    setWorking(finished);
+    const failed = json([roadmap()]);
+    expect(failed).toEqual({ code: 1, findings: [{ file: roadmap(), copy: null, line: 3, kind: 'finished-work', text: expect.any(String) }] });
+    expect(JSON.parse(cli(['--json', roadmap()]).stdout)).toEqual(failed.findings);
+    expect(cli([roadmap()])).toEqual({ code: 1, stderr: `${failed.findings[0].text}\n`, stdout: '' });
+    setWorking(clean);
+    expect(json([roadmap()])).toEqual({ code: 0, findings: [] });
+  });
+
+  it('with --json, gives an item record that names its file without a code span as a source-record finding at its line', () => {
+    setWorking('# Roadmap\n\n## 1. Item\n\nSource: gmail-example.md\n');
+    expect(json([roadmap()])).toEqual({ code: 1, findings: [{ file: roadmap(), copy: null, line: 5, kind: 'source-record', text: expect.any(String) }] });
+  });
+
+  it('with --json, --staged gives each finding the copy it is about, and a copy that cannot be read as an unreadable finding about the whole file', () => {
+    fs.rmSync(roadmap(), { recursive: true, force: true });
+    fs.mkdirSync(roadmap());
+    const failed = json(['--staged'], gitWithStaged(finished));
     expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain('ROADMAP.md:9: "shipped"');
+    expectInAnyOrder(failed.findings, [
+      { file: 'ROADMAP.md', copy: 'staged', line: 3, kind: 'finished-work', text: expect.any(String) },
+      { file: 'ROADMAP.md', copy: 'working', line: null, kind: 'unreadable', text: expect.any(String) },
+    ]);
+  });
+
+  it('gives a roadmap file it cannot read as an unreadable finding about the whole file, with --json and on stderr without it, exiting 1', () => {
+    const missing = path.join(dir, 'absent.md');
+    const failed = json([missing]);
+    expect(failed).toEqual({ code: 1, findings: [{ file: missing, copy: null, line: null, kind: 'unreadable', text: expect.any(String) }] });
+    expect(cli([missing])).toEqual({ code: 1, stderr: `${failed.findings[0].text}\n`, stdout: '' });
   });
 
   it('as a hook, denies an edit to ROADMAP.md whose result reports finished work', () => {
@@ -234,9 +278,8 @@ describe('check-roadmap.mjs', () => {
   it('--staged checks the staged ROADMAP.md, not the working copy, naming it at the root from any directory', () => {
     setWorking(open);
     const git = gitWithStaged(finished);
-    const failed = cli(['--staged'], git, path.join(dir, 'sub'));
-    expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain(staged);
+    const failed = json(['--staged'], git, path.join(dir, 'sub'));
+    expect(failed).toEqual({ code: 1, findings: [{ file: 'ROADMAP.md', copy: 'staged', line: 3, kind: 'finished-work', text: expect.any(String) }] });
     expect(git.calls.map(call => [call.line, call.cwd])).toEqual([
       ['git ls-files --stage -- :(top)ROADMAP.md', path.join(dir, 'sub')],
       ['git show :ROADMAP.md', path.join(dir, 'sub')],
@@ -286,34 +329,33 @@ describe('check-roadmap.mjs', () => {
 
   it('fails a roadmap with a ## heading that holds no item number or repeats one, naming each', () => {
     setWorking('# Roadmap\n\n## 1. First\n\n## Second\n\n## 1. Again\n');
-    const failed = cli([roadmap()]);
+    const failed = json([roadmap()]);
     expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain('ROADMAP.md:5: "## Second" holds no item number');
-    expect(failed.stderr).toContain('ROADMAP.md:7: "## 1. Again" repeats item number 1');
+    expectInAnyOrder(failed.findings, [
+      { file: roadmap(), copy: null, line: 5, kind: 'numbering', text: expect.stringContaining('## Second') },
+      { file: roadmap(), copy: null, line: 7, kind: 'numbering', text: expect.stringContaining('## 1. Again') },
+    ]);
   });
 
   it('fails a roadmap with a ## heading whose number roadmap:close cannot close, zero or written with a leading zero, naming each', () => {
     setWorking('# Roadmap\n\n## 0. Bare\n\n## 00. Zero\n\n## 07. Padded\n\n## 8. Plain\n');
-    const failed = cli([roadmap()]);
+    const failed = json([roadmap()]);
     expect(failed.code).toBe(1);
-    for (const location of [/ROADMAP\.md\D+3\b/, /ROADMAP\.md\D+5\b/, /ROADMAP\.md\D+7\b/]) expect(failed.stderr).toMatch(location);
-    expect(failed.stderr).not.toMatch(/ROADMAP\.md\D+9\b/);
+    expectInAnyOrder(failed.findings.map(({ line, kind }) => [line, kind]), [[3, 'numbering'], [5, 'numbering'], [7, 'numbering']]);
   });
 
   it('--staged refuses a staged roadmap dropping an item HEAD holds above the number its comment records, naming it and roadmap:close', () => {
     setWorking(handClosed5);
-    const failed = cli(['--staged'], gitWithStaged(handClosed5, items));
-    expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain('ROADMAP.md (staged) drops "## 5. Fifth", which ROADMAP.md (HEAD) holds, while its highest-number comment records 4');
-    expect(failed.stderr).toContain('npm run roadmap:close -- 5');
+    const failed = json(['--staged'], gitWithStaged(handClosed5, items));
+    expect(failed).toEqual({ code: 1, findings: [{ file: 'ROADMAP.md', copy: 'staged', line: null, kind: 'dropped-item', heldBy: 'HEAD', text: expect.stringContaining('npm run roadmap:close -- 5') }] });
+    expect(failed.findings[0].text).toContain('## 5. Fifth');
   });
 
   it('--staged refuses a staged roadmap holding an item under another number than the working copy gives it', () => {
     const working = `${items}\n## 7. Seventh\n\nSeven.\n`;
     const failed = stagedAgainst(`${items}\n## 6. Seventh\n\nSeven.\n`, items, working);
-    expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain('7. Seventh');
-    expect(failed.stderr).toContain('roadmap:close -- 7');
+    expect(failed).toEqual({ code: 1, findings: [{ file: 'ROADMAP.md', copy: 'staged', line: null, kind: 'dropped-item', heldBy: 'working', text: expect.stringContaining('7. Seventh') }] });
+    expect(failed.findings[0].text).toContain('roadmap:close -- 7');
   });
 
   it.each([
@@ -322,19 +364,17 @@ describe('check-roadmap.mjs', () => {
   ])('--staged refuses a staged roadmap dropping one of two items HEAD holds under one number %s, and passes once its comment records the number', (_, dropped) => {
     const legacy = `${items}\n## ${dropped}\n\nAlso five.\n`;
     const failed = stagedAgainst(items, legacy);
-    expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain(dropped);
-    expect(failed.stderr).not.toContain('5. Fifth');
+    expect(failed).toEqual({ code: 1, findings: [{ file: 'ROADMAP.md', copy: 'staged', line: null, kind: 'dropped-item', heldBy: 'HEAD', text: expect.stringContaining(dropped) }] });
+    expect(failed.findings[0].text).not.toContain('5. Fifth');
     const recorded = items.replace('highest item number: 4', 'highest item number: 5');
-    expect(stagedAgainst(recorded, legacy)).toEqual({ code: 0, stderr: '' });
+    expect(stagedAgainst(recorded, legacy)).toEqual({ code: 0, findings: [] });
   });
 
   it('--staged names the item a staged roadmap drops of two HEAD holds under one number, the other kept whichever comes first', () => {
     const legacy = `${items}\n## 5. Again\n\nAlso five.\n`;
     const failed = stagedAgainst(items.replace('## 5. Fifth\n\nFive.', '## 5. Again\n\nAlso five.'), legacy);
-    expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain('5. Fifth');
-    expect(failed.stderr).not.toContain('5. Again');
+    expect(failed).toEqual({ code: 1, findings: [{ file: 'ROADMAP.md', copy: 'staged', line: null, kind: 'dropped-item', heldBy: 'HEAD', text: expect.stringContaining('5. Fifth') }] });
+    expect(failed.findings[0].text).not.toContain('5. Again');
   });
 
   it('as a commit hook, refuses a staged roadmap dropping an item only the working copy holds', () => {
@@ -350,7 +390,7 @@ describe('check-roadmap.mjs', () => {
   ])('passes a staged roadmap closing an item with closeItem %s', (_, n) => {
     const closed = closeItem(items, n).markdown as string;
     setWorking(closed);
-    expect(cli(['--staged'], gitWithStaged(closed, items))).toEqual({ code: 0, stderr: '' });
+    expect(json(['--staged'], gitWithStaged(closed, items))).toEqual({ code: 0, findings: [] });
   });
 
   it('as a commit hook, denies a commit whose target repository is not in its text, and ignores a command that is not a commit', () => {
@@ -373,16 +413,19 @@ describe('check-roadmap.mjs --staged in a repository', () => {
   const stage = (content: string) => {
     fs.writeFileSync(path.join(repo, 'ROADMAP.md'), content);
     gitIn(repo)('add', 'ROADMAP.md');
-    return runMain(main, ['--staged'], runCaptured, repo);
+    const { code, stderr, stdout } = runMain(main, ['--staged', '--json'], runCaptured, repo);
+    return { code, stderr, findings: JSON.parse(stdout) };
   };
 
   it('passes before any commit, refuses an item deleted by hand from HEAD\'s roadmap, and passes it closed with closeItem', () => {
-    expect(stage(items)).toEqual({ code: 0, stderr: '' });
+    expect(stage(items)).toEqual({ code: 0, stderr: '', findings: [] });
     gitIn(repo)('commit', '-q', '-m', 'add');
-    const failed = stage(handClosed5);
-    expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain('drops "## 5. Fifth", which ROADMAP.md (HEAD) holds');
-    expect(stage(closeItem(items, 5).markdown as string)).toEqual({ code: 0, stderr: '' });
+    expect(stage(handClosed5)).toEqual({
+      code: 1,
+      stderr: '',
+      findings: [{ file: 'ROADMAP.md', copy: 'staged', line: null, kind: 'dropped-item', heldBy: 'HEAD', text: expect.stringContaining('## 5. Fifth') }],
+    });
+    expect(stage(closeItem(items, 5).markdown as string)).toEqual({ code: 0, stderr: '', findings: [] });
   });
 });
 

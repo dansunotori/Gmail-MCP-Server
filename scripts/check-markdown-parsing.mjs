@@ -16,7 +16,10 @@
 // by a lookaround; a startsWith or endsWith call whose first argument, given in its place, opens
 // with a construct's opening (stringTests in source-scan.mjs), an argument whose opening the
 // source does not give being passed over, as are other string tests (includes, a comparison); and
-// an import() whose module the source does not give as a string, which the scope cannot follow. A
+// an import() whose module the source does not give as a string, which the scope cannot follow;
+// and, for the same reason, a call of a CommonJS loader whose path the source does not give as
+// one: `require`, `module.require`, a createRequire() call or a name a `const` binds to one
+// (computedRequires), a function of the file's own named `require` being none. A
 // tracked file that cannot be read or does not parse, in scope or not, fails, as in the HTML check
 // (runSourceCheck in source-scan.mjs). Patterns that name such a character by design are listed
 // below with their reasons.
@@ -25,6 +28,13 @@
 //                                             of the current directory that read a Markdown file:
 //                                             each finding on stderr; exit 0 when there is none, 1
 //                                             when there is, 2 when git cannot answer
+//   node scripts/check-markdown-parsing.mjs --json   the same check and exit codes, the findings
+//                                             on stdout as one JSON array of { file, copy, line,
+//                                             kind, text }: copy null, line null for a finding
+//                                             about a whole file, kind pattern, string-test,
+//                                             computed-import (an import() or a loader call),
+//                                             unreadable, unparsed or stale-entry, text the line
+//                                             stderr gives without the option
 import path from 'node:path';
 import ts from 'typescript';
 import { processIo, runDirectly } from './script-support.mjs';
@@ -56,7 +66,7 @@ function testFindings(program, root, file) {
   return stringTests(program, sourceOf(program, root, file)).flatMap(test => {
     const marker = test.opening === null ? undefined : MARKERS.find(candidate => test.opening.text.startsWith(candidate.text));
     if (marker === undefined) return [];
-    return [{ file, within: test.within, literal: test.literal, text: `${file}:${test.line}: a string test looks for the opening of ${marker.name}; ${ADVICE}` }];
+    return [{ file, line: test.line, kind: 'string-test', within: test.within, literal: test.literal, text: `${file}:${test.line}: a string test looks for the opening of ${marker.name}; ${ADVICE}` }];
   });
 }
 
@@ -103,19 +113,72 @@ function loadedFiles(file, texts, read) {
   return [...new Set(targets)];
 }
 
-// Each import() of source whose module the source does not give as a string (a `+` of strings,
-// parentheses and type assertions around it aside: staticText in source-scan.mjs), as { line,
-// literal, within }, within the declaration holding it (enclosingName).
-function computedImports(source) {
+// Each call of source that loads takes (a call that loads a module by its first argument) whose
+// first argument the source does not give as a string (a `+` of strings, parentheses and type
+// assertions around it aside: staticText in source-scan.mjs), as { line, literal, within },
+// within the declaration holding it (enclosingName).
+function computedLoads(source, loads) {
   const computed = [];
   const visit = node => {
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && (node.arguments[0] === undefined || staticText(node.arguments[0]) === null)) {
+    if (ts.isCallExpression(node) && loads(node) && (node.arguments[0] === undefined || staticText(node.arguments[0]) === null)) {
       computed.push({ line: lineOf(source, node), literal: node.getText(source), within: enclosingName(node) });
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
   return computed;
+}
+
+// Each import() of source whose module the source does not give as a string (computedLoads).
+const computedImports = source => computedLoads(source, node => node.expression.kind === ts.SyntaxKind.ImportKeyword);
+
+// The expression inside any parentheses around it.
+function unparenthesized(node) {
+  let inner = node;
+  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
+  return inner;
+}
+
+// The member an access names: the name after a dot, or a key in brackets that the source gives
+// as a string (staticText in source-scan.mjs); null for a key it does not give, and undefined for
+// anything but an access.
+function memberName(node) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  return ts.isElementAccessExpression(node) ? staticText(node.argumentExpression) : undefined;
+}
+
+// The member an import or a destructuring takes by key: a name, a string, or a key in brackets
+// that the source gives as a string (staticText); null for any other key.
+function keyName(key) {
+  if (ts.isComputedPropertyName(key)) return staticText(key.expression);
+  return ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key.text : null;
+}
+
+// Each call of a CommonJS loader source makes, as the type checker of program reads its names,
+// whose path the source does not give as a string (computedLoads). A loader is the callee,
+// parentheses aside, that is `require`, a name the file does not declare, or the `require` member
+// of `module`, such a name too, or a createRequire() call: a call of a name the file takes as
+// `createRequire`, under that name or another, by an import or by destructuring an object, or of
+// a `createRequire` member of anything; or a name a `const` binds to such a call, parentheses
+// around it aside. A member is one written after a dot or as a key the source gives whole in
+// brackets (memberName), and so is the key a destructuring takes it by (keyName).
+function computedRequires(program, source) {
+  const checker = program.getTypeChecker();
+  const declarations = name => (checker.getSymbolAtLocation(name)?.declarations ?? []).filter(declaration => declaration.getSourceFile() === source);
+  const ambient = (node, name) => ts.isIdentifier(node) && node.text === name && declarations(node).length === 0;
+  const takenAs = declaration => keyName(declaration.propertyName ?? declaration.name);
+  const takesCreateRequire = name => declarations(name).some(declaration => (ts.isImportSpecifier(declaration) || (ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent)))
+    && takenAs(declaration) === 'createRequire');
+  const makesLoader = node => {
+    if (!ts.isCallExpression(node)) return false;
+    const maker = unparenthesized(node.expression);
+    return ts.isIdentifier(maker) ? takesCreateRequire(maker) : memberName(maker) === 'createRequire';
+  };
+  const boundToLoader = name => declarations(name).some(declaration => ts.isVariableDeclaration(declaration)
+    && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && declaration.initializer !== undefined && makesLoader(unparenthesized(declaration.initializer)));
+  const isLoader = callee => ambient(callee, 'require') || makesLoader(callee) || (ts.isIdentifier(callee) && boundToLoader(callee))
+    || (memberName(callee) === 'require' && ambient(unparenthesized(callee.expression), 'module'));
+  return computedLoads(source, node => isLoader(unparenthesized(node.expression)));
 }
 
 // The file of read a relative path of file names, a specifier's query and fragment left out
@@ -135,12 +198,17 @@ function resolved(file, written, read) {
   return [...files, ...extensions.map(extension => path.posix.join(target, `index${extension}`))].find(candidate => read.includes(candidate));
 }
 
-// The findings of the import() calls of file in program under root whose module the source does
-// not give, which the scope cannot follow.
-const importFindings = (program, root, file) => computedImports(sourceOf(program, root, file)).map(({ line, literal, within }) => ({
-  file, within, literal,
-  text: `${file}:${line}: an import() whose module the source does not give cannot be followed, so the module it loads is not checked; import it by a string`,
-}));
+// The findings of the loads of file in program under root that the scope cannot follow: the
+// import() calls whose module the source does not give (computedImports), then the CommonJS loader
+// calls whose path it does not give (computedRequires).
+function loadFindings(program, root, file) {
+  const source = sourceOf(program, root, file);
+  const finding = message => ({ line, literal, within }) => ({ file, line, kind: 'computed-import', within, literal, text: `${file}:${line}: ${message}` });
+  return [
+    ...computedImports(source).map(finding('an import() whose module the source does not give cannot be followed, so the module it loads is not checked; import it by a string')),
+    ...computedRequires(program, source).map(finding('a require call whose path the source does not give cannot be followed, so the module it loads is not checked; load it by a string')),
+  ];
+}
 
 // The scope of the check with unnamed, texts that name Markdown other than as a path, each by its
 // file and text, with the reason: the files of read in program under root that read a Markdown
@@ -155,7 +223,7 @@ const readers = unnamed => (program, root, read, unread) => {
   const texts = new Map(read.map(file => [file, literalTexts(sourceOf(program, root, file))]));
   const named = file => texts.get(file).filter(text => !unnamed.some(entry => entry.file === file && entry.text === text));
   const findings = unnamed.filter(entry => !unread.includes(entry.file) && !(texts.get(entry.file) ?? []).includes(entry.text))
-    .map(entry => `${entry.file}: listed as writing ${JSON.stringify(entry.text)} other than as a Markdown path (${entry.reason}), but it no longer writes it; remove the entry`);
+    .map(entry => ({ file: entry.file, line: null, kind: 'stale-entry', text: `${entry.file}: listed as writing ${JSON.stringify(entry.text)} other than as a Markdown path (${entry.reason}), but it no longer writes it; remove the entry` }));
   const loads = new Map(read.map(file => [file, loadedFiles(file, texts.get(file), read)]));
   const reading = new Set(read.filter(file => namesMarkdown(named(file))));
   for (let grown = true; grown;) {
@@ -287,13 +355,13 @@ export const LISTED = [
 // The command line of the check with listed as its exception list and unnamed as the texts that
 // name Markdown other than as a path (readers), run with io (processIo in script-support.mjs);
 // returns the exit code.
-export const checkWith = (listed, unnamed = []) => (args, io) => runSourceCheck(io, {
+export const checkWith = (listed, unnamed = []) => (args, io) => runSourceCheck(args, io, {
   name: 'check-markdown-parsing',
   listing: ['ls-files', '-z'],
   candidate: file => file.endsWith('.ts') || file.endsWith('.mjs'),
   scope: readers(unnamed),
   findingsIn: (program, root, file) => [
-    ...patternFindings(program, root, file, RULES, ADVICE), ...testFindings(program, root, file), ...importFindings(program, root, file),
+    ...patternFindings(program, root, file, RULES, ADVICE), ...testFindings(program, root, file), ...loadFindings(program, root, file),
   ],
   listed,
 });

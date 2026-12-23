@@ -16,6 +16,13 @@
 //   node scripts/check-roadmap.mjs --commit-hook  Claude Code PreToolUse hook on Bash: denies a
 //                                           git commit while its repository's staged or working
 //                                           ROADMAP.md fails
+//
+// A check of a file or of the staged copy prints each finding on stderr; with --json it prints
+// them on stdout instead, as one JSON array of { file, copy, line, kind, text } with the same exit
+// code: line is null for a finding about a whole copy; copy is null for a check of a file and,
+// with --staged, the copy the finding is about (staged, working or HEAD); kind is finished-work,
+// numbering, source-record, unreadable (a file or a copy that cannot be read) or dropped-item, which also
+// carries heldBy, the copy holding the item; text is the line stderr gives without the option.
 import fs from 'fs';
 import path from 'path';
 import { fromMarkdown } from 'mdast-util-from-markdown';
@@ -117,14 +124,24 @@ const lineAt = (markdown, offset) => lineNumbers(markdown)(offset);
 // offset and first line.
 const unreadableRecords = markdown => itemRecords(markdown, fromMarkdown).filter(({ readable }) => !readable);
 
-// The findings of one copy of the roadmap, each a line under label: the words reporting finished
-// work, the headings without a number of their own, then the records the prompt readers cannot
-// read, which would let the prompt they mean be imported again.
-function findingsOf(label, markdown) {
+// The copies of the roadmap a commit's check reads, each with the words its findings name it by.
+const COPIES = { staged: 'staged', working: 'working copy', HEAD: 'HEAD' };
+
+// The name a finding gives the roadmap at file: the file, with the copy it is about when there is
+// one.
+const labelOf = (file, copy) => (copy === null ? file : `${file} (${COPIES[copy]})`);
+
+// The findings of the roadmap at file, as the copy given (a key of COPIES) when it is one of a
+// commit's, each as { file, copy, line, kind, text }, kind being one token for each rule and text
+// the line stderr gives: the words reporting finished work, the headings without a number of
+// their own, then the records the prompt readers cannot read, which would let the prompt they
+// mean be imported again.
+function findingsOf(file, markdown, copy = null) {
+  const finding = (line, kind, text) => ({ file, copy, line, kind, text: `${labelOf(file, copy)}:${line}: ${text}` });
   return [
-    ...findCompletionLanguage(markdown).map(({ line, phrase }) => `${label}:${line}: "${phrase}"`),
-    ...numberingProblems(markdown).map(({ start, line, problem }) => `${label}:${lineAt(markdown, start)}: "${line}" ${problem}`),
-    ...unreadableRecords(markdown).map(({ start, line }) => `${label}:${lineAt(markdown, start)}: "${line}" does not name one file beyond doubt; write it as \`Source: \` and the file name in a code span, with nothing after the span or whitespace and a note that holds no backtick`),
+    ...findCompletionLanguage(markdown).map(({ line, phrase }) => finding(line, 'finished-work', `"${phrase}"`)),
+    ...numberingProblems(markdown).map(({ start, line, problem }) => finding(lineAt(markdown, start), 'numbering', `"${line}" ${problem}`)),
+    ...unreadableRecords(markdown).map(({ start, line }) => finding(lineAt(markdown, start), 'source-record', `"${line}" does not name one file beyond doubt; write it as \`Source: \` and the file name in a code span, with nothing after the span or whitespace and a note that holds no backtick`)),
   ];
 }
 
@@ -141,7 +158,7 @@ export function runHook(payload, env) {
   if (result === null) return undefined;
   const findings = findingsOf(ROADMAP, result);
   if (findings.length === 0) return undefined;
-  return `${RULE}; fix these:\n${findings.join('\n')}`;
+  return `${RULE}; fix these:\n${findings.map(finding => finding.text).join('\n')}`;
 }
 
 // The ROADMAP.md the commit will record, from git's index, or null when none is staged. Run
@@ -169,19 +186,35 @@ function workingRoadmap(root) {
   return fs.existsSync(working) ? fs.readFileSync(working, 'utf8') : null;
 }
 
-// A copy of the roadmap read: { label, markdown }, markdown null when there is no such copy, or
-// { label, error } when it cannot be read, so one unreadable copy does not hide the findings of
-// another.
-function readCopy(label, read) {
+// A copy of the roadmap read, copy being a key of COPIES: { copy, label, markdown }, markdown
+// null when there is no such copy, or { copy, label, error } when it cannot be read, so one
+// unreadable copy does not hide the findings of another.
+function readCopy(copy, read) {
+  const label = labelOf(ROADMAP, copy);
   try {
-    return { label, markdown: read() };
+    return { copy, label, markdown: read() };
   } catch (error) {
-    return { label, error: error.message };
+    return { copy, label, error: error.message };
   }
 }
 
-const unreadable = copy => (copy.error === undefined ? [] : [`${copy.label}: cannot be read: ${copy.error}`]);
-const ownFindings = copy => (typeof copy.markdown === 'string' ? findingsOf(copy.label, copy.markdown) : unreadable(copy));
+// The finding that the roadmap at file, as the copy given, cannot be read, with the reason.
+const unreadableFinding = (file, copy, reason) => ({ file, copy, line: null, kind: 'unreadable', text: `${labelOf(file, copy)}: cannot be read: ${reason}` });
+
+const unreadable = ({ copy, error }) => (error === undefined ? [] : [unreadableFinding(ROADMAP, copy, error)]);
+
+// The findings of the roadmap at file, a path taken from cwd: its own (findingsOf), or the one
+// finding that it cannot be read.
+function fileFindings(cwd, file) {
+  let markdown;
+  try {
+    markdown = fs.readFileSync(path.resolve(cwd, file), 'utf8');
+  } catch (error) {
+    return [unreadableFinding(file, null, error.message)];
+  }
+  return findingsOf(file, markdown);
+}
+const ownFindings = copy => (typeof copy.markdown === 'string' ? findingsOf(ROADMAP, copy.markdown, copy.copy) : unreadable(copy));
 
 // The items the copies hold that the staged copy does not, numbered above the number its
 // highest-number comment records, each named once by its heading with the first copy holding it.
@@ -208,7 +241,7 @@ function unrecordedRemovals(staged, copies) {
   ];
   const named = new Set();
   const found = [];
-  for (const { label, markdown } of copies.filter(copy => typeof copy.markdown === 'string')) {
+  for (const { copy: heldBy, label, markdown } of copies.filter(copy => typeof copy.markdown === 'string')) {
     const headings = itemHeadings(markdown).filter(heading => heading.number !== undefined);
     const untaken = [...kept];
     const paired = new Set();
@@ -228,7 +261,10 @@ function unrecordedRemovals(staged, copies) {
       const recovery = closable
         ? `stage ${ROADMAP} with the item, or put it back and close it with npm run roadmap:close -- ${number}`
         : `raise its highest-number comment to ${number}, which records the number, keeping the items the staged copy holds`;
-      found.push(`${staged.label} drops "${line}", which ${label} holds, while its highest-number comment records ${recorded}: ${recovery}`);
+      found.push({
+        file: ROADMAP, copy: staged.copy, line: null, kind: 'dropped-item', heldBy,
+        text: `${staged.label} drops "${line}", which ${label} holds, while its highest-number comment records ${recorded}: ${recovery}`,
+      });
     }
   }
   return found;
@@ -237,11 +273,11 @@ function unrecordedRemovals(staged, copies) {
 // The copies a commit's staged check reads, cwd being any directory of the work tree at root:
 // the staged copy, the working copy and HEAD's, the last two read only when a copy is staged.
 function commitCopies(cwd, root, run) {
-  const staged = readCopy(`${ROADMAP} (staged)`, () => stagedRoadmap(cwd, run));
+  const staged = readCopy('staged', () => stagedRoadmap(cwd, run));
   if (typeof staged.markdown !== 'string') return { staged, compared: [] };
   return {
     staged,
-    compared: [readCopy(`${ROADMAP} (working copy)`, () => workingRoadmap(root())), readCopy(`${ROADMAP} (HEAD)`, () => headRoadmap(cwd, run))],
+    compared: [readCopy('working', () => workingRoadmap(root())), readCopy('HEAD', () => headRoadmap(cwd, run))],
   };
 }
 
@@ -256,28 +292,31 @@ export function runCommitHook(payload, run) {
   if (commit === 'refuse') return unreadableCommit(ROADMAP);
   const { root } = commit;
   const { staged, compared } = commitCopies(root, () => root, run);
-  const [working = readCopy(`${ROADMAP} (working copy)`, () => workingRoadmap(root)), head] = compared;
+  const [working = readCopy('working', () => workingRoadmap(root)), head] = compared;
   const reports = [...ownFindings(staged), ...ownFindings(working), ...(head ? unreadable(head) : []), ...unrecordedRemovals(staged, compared)];
   if (reports.length === 0) return undefined;
-  return `${RULE}; fix these, stage the file again and commit:\n${reports.join('\n')}`;
+  return `${RULE}; fix these, stage the file again and commit:\n${reports.map(report => report.text).join('\n')}`;
 }
 
-// The command line with io (processIo in script-support.mjs); returns the exit code.
+// The command line with io (processIo in script-support.mjs); returns the exit code. With
+// `--json` among the arguments of a check of a file or of the staged copy, the findings go to
+// stdout as one JSON array of { file, copy, line, kind, text }, an empty array when there is none,
+// and nothing to stderr.
 export function main(args, io) {
-  if (args[0] === '--hook') return answerHook(io, payload => runHook(payload, io.env));
-  if (args[0] === '--commit-hook') return answerHook(io, payload => runCommitHook(payload, io.run));
+  const [mode] = args.filter(argument => argument !== '--json');
+  if (mode === '--hook') return answerHook(io, payload => runHook(payload, io.env));
+  if (mode === '--commit-hook') return answerHook(io, payload => runCommitHook(payload, io.run));
   let findings;
-  if (args[0] === '--staged') {
+  if (mode === '--staged') {
     const root = () => io.run('git', ['rev-parse', '--show-toplevel'], { cwd: io.cwd }).trim();
     const { staged, compared } = commitCopies(io.cwd, root, io.run);
     findings = [...ownFindings(staged), ...compared.flatMap(unreadable), ...unrecordedRemovals(staged, compared)];
   } else {
-    const file = args[0] ?? ROADMAP;
-    findings = findingsOf(file, fs.readFileSync(path.resolve(io.cwd, file), 'utf8'));
+    findings = fileFindings(io.cwd, mode ?? ROADMAP);
   }
-  if (findings.length === 0) return 0;
-  io.stderr(`${findings.join('\n')}\n`);
-  return 1;
+  if (args.includes('--json')) io.stdout(`${JSON.stringify(findings)}\n`);
+  else if (findings.length > 0) io.stderr(`${findings.map(finding => finding.text).join('\n')}\n`);
+  return findings.length === 0 ? 0 : 1;
 }
 
 if (runDirectly(import.meta.url)) {

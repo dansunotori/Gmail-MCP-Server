@@ -472,15 +472,17 @@ export function applyListed(findings, listed, unread = []) {
     if (matching.length === 1) covered.add(matching[0]);
   }
   return [
-    ...findings.filter(finding => !covered.has(finding)).map(finding => finding.text),
+    ...findings.filter(finding => !covered.has(finding)),
     ...listed.filter(entry => !used.has(entry) && !unread.includes(entry.file))
-      .map(entry => `${entry.file}: the listed pattern ${entry.literal} in ${entry.within} is gone from the file; remove its entry`),
+      .map(entry => ({ file: entry.file, line: null, kind: 'stale-entry', text: `${entry.file}: the listed pattern ${entry.literal} in ${entry.within} is gone from the file; remove its entry` })),
   ];
 }
 
-// A finding of a source check: its file, the declaration holding what it is about and that
-// thing's source text (what a listed entry names), and its text.
-/** @typedef {{ file: string, within: string, literal: string, text: string }} Finding */
+// A finding of a source check: its file, the line it points at (null for one about the file as a
+// whole), the rule it comes under (one token for each), its text as stderr gives it, and, for a
+// finding a listed entry can cover, the declaration holding what it is about and that thing's
+// source text, which the entry names.
+/** @typedef {{ file: string, line: number | null, kind: string, text: string, within?: string, literal?: string }} Finding */
 
 // The findings of the regular expressions of file in program under root against rules, each
 // ending in advice: one for each regular expression that names a rule's characters, naming each
@@ -495,32 +497,36 @@ export function applyListed(findings, listed, unread = []) {
  */
 export const patternFindings = (program, root, file, rules, advice) =>
   regexPatterns(program, sourceOf(program, root, file)).flatMap(found => {
-    const finding = message => [{ file, within: found.within, literal: found.literal, text: `${file}:${found.line}: ${message}; ${advice}` }];
+    const finding = message => [{ file, line: found.line, kind: 'pattern', within: found.within, literal: found.literal, text: `${file}:${found.line}: ${message}; ${advice}` }];
     const met = rulesMet(found, rules);
     if (met === null) return finding('a regular expression the source does not give whole, or that does not compile, cannot be read');
     return met.length === 0 ? [] : finding(`a regular expression names ${met.map(rule => rule.name).join(' and ')}, as a character it matches`);
   });
 
-// A source check run with io (processIo in script-support.mjs), returning the exit code: it reads
+// A source check run with its command line's args and io (processIo in script-support.mjs),
+// returning the exit code: it reads
 // the files git's index lists with listing (`git <listing>`, run at the work tree root) that
 // candidate takes, all in one program (sourceProgram); of those it reads and that parse, the ones
 // scope takes (the files of scope(program, root, parsed, unread), unread being the tracked files
 // not read or not parsing) give their findings (findingsIn(program, root, file)), less those
-// listed covers (applyListed), and the scope gives findings of its own (its findings, each a line). A file that is missing from the working tree, is not a
+// listed covers (applyListed), and the scope gives findings of its own. A file that is missing from the working tree, is not a
 // regular file or lies under a directory that is a link or not one, or cannot be read, and a file
 // it reads that does not parse, in scope or not, is a finding of its own, at the first place the
 // parser fails, the others still being checked; the listed entries of such a file are not looked
-// for. Each finding goes to stderr; exit 0 when there is none, 1 when there is, 2 when
-// git cannot answer, naming the check.
+// for. Each finding's text goes to stderr, or, with `--json` among args, the findings go to
+// stdout as one JSON array of { file, copy, line, kind, text }, copy null, an empty array when
+// there is none, and nothing to stderr; exit 0 when there is none, 1 when there is, 2 when
+// git cannot answer, naming the check on stderr.
 /**
- * @param {{ run: (command: string, args: string[], options: { cwd: string }) => string, cwd: string, stderr: (text: string) => void }} io
+ * @param {string[]} args
+ * @param {{ run: (command: string, args: string[], options: { cwd: string }) => string, cwd: string, stdout: (text: string) => void, stderr: (text: string) => void }} io
  * @param {{ name: string, listing: string[], candidate: (file: string) => boolean,
- *   scope: (program: import('typescript').Program, root: string, read: string[], unread: string[]) => { files: string[], findings: string[] },
+ *   scope: (program: import('typescript').Program, root: string, read: string[], unread: string[]) => { files: string[], findings: Finding[] },
  *   findingsIn: (program: import('typescript').Program, root: string, file: string) => Finding[],
  *   listed: Array<{ file: string, within: string, literal: string, reason: string }> }} check
  * @returns {number}
  */
-export function runSourceCheck(io, { name, listing, candidate, scope, findingsIn, listed }) {
+export function runSourceCheck(args, io, { name, listing, candidate, scope, findingsIn, listed }) {
   try {
     const root = io.run('git', ['rev-parse', '--show-toplevel'], { cwd: io.cwd }).trim();
     const files = io.run('git', listing, { cwd: root }).split('\0').filter(file => file !== '' && candidate(file));
@@ -538,17 +544,18 @@ export function runSourceCheck(io, { name, listing, candidate, scope, findingsIn
     const found = scoped.files.flatMap(file => findingsIn(program, root, file));
     const findings = [
       ...unread.map(file => {
-        if (kinds.get(file) === 'missing') return `${file}: tracked but missing from the working tree; restore it or stage its deletion`;
-        if (kinds.get(file) === 'other') return `${file}: tracked but not a regular file (a symbolic link, say), so it is not read; track the file itself`;
-        return `${file}: tracked but cannot be read (its permissions or a directory's, say), so it is not checked; make it readable`;
+        const finding = text => ({ file, line: null, kind: 'unreadable', text: `${file}: ${text}` });
+        if (kinds.get(file) === 'missing') return finding('tracked but missing from the working tree; restore it or stage its deletion');
+        if (kinds.get(file) === 'other') return finding('tracked but not a regular file (a symbolic link, say), so it is not read; track the file itself');
+        return finding("tracked but cannot be read (its permissions or a directory's, say), so it is not checked; make it readable");
       }),
-      ...[...failures].map(([file, { line, unparsed }]) => `${file}:${line}: the file does not parse (${unparsed}), so it is not checked; fix it`),
+      ...[...failures].map(([file, { line, unparsed }]) => ({ file, line, kind: 'unparsed', text: `${file}:${line}: the file does not parse (${unparsed}), so it is not checked; fix it` })),
       ...scoped.findings,
       ...applyListed(found, listed, [...unread, ...failures.keys()]),
     ];
-    if (findings.length === 0) return 0;
-    io.stderr(`${findings.join('\n')}\n`);
-    return 1;
+    if (args.includes('--json')) io.stdout(`${JSON.stringify(findings.map(({ file, line, kind, text }) => ({ file, copy: null, line, kind, text })))}\n`);
+    else if (findings.length > 0) io.stderr(`${findings.map(finding => finding.text).join('\n')}\n`);
+    return findings.length === 0 ? 0 : 1;
   } catch (error) {
     io.stderr(`${name}: ${error.message}\n`);
     return 2;

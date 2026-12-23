@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONFIG, REPORT, checkDuplicates, clonesOf, main, runCommitHook, scopeRule, stagedEntries } from './check-duplicates.mjs';
-import { answeringRun, exitError, fixtureRepo, gitIn, isolatedEnv, runMain, runScript, withoutInheritedGitEnv } from './git-fixture.js';
+import { answeringRun, exitError, expectGitFailure, fixtureRepo, gitIn, isolatedEnv, runMain, runScript, withoutInheritedGitEnv } from './git-fixture.js';
 import { runCaptured } from './script-support.mjs';
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
@@ -182,7 +182,7 @@ describe('check-duplicates.mjs on a repository holding a clone in the index and 
 describe('check-duplicates.mjs with git answered by a stub', () => {
   it('passes the command line check and allows a commit without duplicated code', () => {
     const B = stubbed({ 'src/unique.ts': 'export const unique = 1;\n' });
-    expect(B.run([])).toEqual({ code: 0, stderr: '' });
+    expect(B.run([])).toEqual({ code: 0, stderr: '', stdout: '' });
     expect(B.hook('git commit -m x')).toBeUndefined();
   });
 
@@ -219,7 +219,7 @@ describe('check-duplicates.mjs with git answered by a stub', () => {
 
   it('exits 2 naming the failure when git cannot answer', () => {
     const git = answeringRun({ 'git rev-parse --show-toplevel': exitError(128, 'not a git repository') });
-    expect(cli([], git.run, os.tmpdir())).toEqual({ code: 2, stderr: 'check-duplicates: not a git repository\n' });
+    expectGitFailure(cli([], git.run, os.tmpdir()), 'not a git repository');
   });
 });
 

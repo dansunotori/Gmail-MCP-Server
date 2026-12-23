@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach } from 'vitest';
+import { afterEach, beforeEach, expect } from 'vitest';
 
 export const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 
@@ -87,11 +87,19 @@ export function answeringRun(answers: Record<string, string | Buffer | Error> = 
 type Io = { stdin: () => string; stdout: (text: string) => void; stderr: (text: string) => void; run: unknown; env: NodeJS.ProcessEnv; cwd: string };
 
 // A script's main(args, io) run in-process with run as its runner, from cwd, with an empty
-// environment and stdin: its exit code and what it wrote to stderr.
+// environment and stdin: its exit code and what it wrote to stderr and to stdout.
 export function runMain(main: (args: string[], io: Io) => number, args: string[], run: unknown, cwd: string) {
   const stderr: string[] = [];
-  const code = main(args, { stdin: () => '', stdout: () => {}, stderr: text => stderr.push(text), run, env: {}, cwd });
-  return { code, stderr: stderr.join('') };
+  const stdout: string[] = [];
+  const code = main(args, { stdin: () => '', stdout: text => stdout.push(text), stderr: text => stderr.push(text), run, env: {}, cwd });
+  return { code, stderr: stderr.join(''), stdout: stdout.join('') };
+}
+
+// Whether a script run by runMain stopped because git could not answer: exit 2, nothing on stdout,
+// and git's own message on stderr, however the script words the rest.
+export function expectGitFailure(result: { code: number; stderr: string; stdout: string }, message: string) {
+  expect({ code: result.code, stdout: result.stdout }).toEqual({ code: 2, stdout: '' });
+  expect(result.stderr).toContain(message);
 }
 
 // An error as execFileSync throws it for a command that exits with status.
