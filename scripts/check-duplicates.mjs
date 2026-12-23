@@ -21,7 +21,7 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { answerHook, commitContents, readCommit, unreadableCommit } from './commit-hook.mjs';
-import { processIo, readBatch, runCaptured, runDirectly } from './script-support.mjs';
+import { pathKind, processIo, readBatch, runCaptured, runDirectly } from './script-support.mjs';
 
 export const CONFIG = '.jscpd.json';
 export const REPORT = path.join('tmp', 'jscpd', 'jscpd-report.json');
@@ -53,7 +53,7 @@ export function scopeRule(config) {
 export function scopeFiles(root, inScope, run = runCaptured) {
   const listed = run('git', ['ls-files', '-z', '--cached'], { cwd: root });
   return [...new Set(listed.split('\0').filter(file => file !== '' && inScope(file)))]
-    .filter(file => fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isFile())
+    .filter(file => pathKind(root, file) === 'file')
     .sort();
 }
 

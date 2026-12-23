@@ -39,6 +39,7 @@
     "prepare": "npm run build",
     "roadmap:check": "node scripts/check-roadmap.mjs",
     "roadmap:check:staged": "node scripts/check-roadmap.mjs --staged",
+    "html-parsing:check": "node scripts/check-html-parsing.mjs",
     "roadmap:close": "node scripts/roadmap-close.mjs",
     "roadmap:add": "node scripts/roadmap-add.mjs",
     "prompts:pending": "node scripts/prompts-pending.mjs",
@@ -108,6 +109,7 @@
     }
   },
   "devDependencies": {
+    "@eslint-community/regexpp": "^4.12.4",
     "@types/html-to-text": "^9.0.4",
     "@types/mdast": "^4.0.4",
     "@types/mime-types": "^2.1.4",

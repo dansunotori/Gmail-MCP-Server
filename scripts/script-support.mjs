@@ -55,6 +55,44 @@ export function mainCheckoutOf(cwd, env = process.env) {
   return checkout === null ? null : fs.realpathSync(checkout);
 }
 
+// What a path under root is on disk, the path itself and not what a link points to: 'file' for a
+// regular file, 'missing' when there is nothing there, and 'other' for a symbolic link, a
+// directory or a special file, which a script reading tracked files does not follow or read.
+/**
+ * @param {string} root
+ * @param {string} file
+ * @returns {'file' | 'missing' | 'other'}
+ */
+export function pathKind(root, file) {
+  const stat = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+  if (stat === undefined) return 'missing';
+  return stat.isFile() ? 'file' : 'other';
+}
+
+// What a tracked path under root is, as pathKind gives it, with each directory on the way to it
+// read too: 'other' when one of them is a symbolic link or not a directory, so that a file read
+// is the checkout's own; 'missing' when one of them is; 'unreadable' when the permissions of one
+// of them keep it from being read.
+/**
+ * @param {string} root
+ * @param {string} file
+ * @returns {'file' | 'missing' | 'other' | 'unreadable'}
+ */
+export function checkoutPathKind(root, file) {
+  try {
+    const parts = file.split('/');
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      const kind = fs.lstatSync(path.join(root, ...parts.slice(0, depth)), { throwIfNoEntry: false });
+      if (kind === undefined) return 'missing';
+      if (!kind.isDirectory()) return 'other';
+    }
+    return pathKind(root, file);
+  } catch (error) {
+    if (error.code === 'EACCES' || error.code === 'EPERM') return 'unreadable';
+    throw error;
+  }
+}
+
 // Whether the module at moduleUrl (its import.meta.url) is the script node was started with,
 // rather than a module a test imported. Node reports the module by its real path, so the script
 // path is resolved the same way; a script run from a symlinked checkout would otherwise do nothing.

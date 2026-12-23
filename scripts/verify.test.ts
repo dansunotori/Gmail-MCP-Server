@@ -9,7 +9,7 @@ import { STEPS } from './verify.mjs';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rootPackage = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-const ALL_STEPS = ['lockfile:lint', 'ignored:check', 'roadmap:check', 'duplicates:check', 'typecheck', 'test', 'audit', 'graph:check', 'install-cli'];
+const ALL_STEPS = ['lockfile:lint', 'ignored:check', 'roadmap:check', 'html-parsing:check', 'duplicates:check', 'typecheck', 'test', 'audit', 'graph:check', 'install-cli'];
 
 // A project whose verify script is this one's and whose scripts directory is this one's, and
 // whose steps are harmless scripts that print `ran <step>` and pass, except the step the FAIL
@@ -105,7 +105,7 @@ describe('verify.mjs', () => {
   it('stops at the first failing step, exits with its code, names the steps not run and gives the command that resumes from it, which runs only that step and those after it', () => {
     const { status, steps, stderr } = runVerify([], { step: 'test', code: 3 });
     expect(status).toBe(3);
-    expect(steps).toEqual(['lockfile:lint', 'ignored:check', 'roadmap:check', 'duplicates:check', 'typecheck', 'test']);
+    expect(steps).toEqual(['lockfile:lint', 'ignored:check', 'roadmap:check', 'html-parsing:check', 'duplicates:check', 'typecheck', 'test']);
     for (const step of ['audit', 'graph:check', 'install-cli']) expect(stderr, step).toContain(step);
     expect(runCommandGiven(stderr)).toEqual({ commands: 1, status: 0, steps: ['test', 'audit', 'graph:check', 'install-cli'] });
   }, NPM_TIMEOUT);
