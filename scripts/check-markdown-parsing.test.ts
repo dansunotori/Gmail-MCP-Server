@@ -294,7 +294,156 @@ describe('check-markdown-parsing.mjs', () => {
     }), ['scripts/member.test.ts:8', 'scripts/maker.test.ts:8']);
   });
 
-  it('follows each loader called with a string, or a `+` of strings, to the module it names, each a module of its own, and reports nothing about the call', () => {
+  // A file reading README.md that imports createRequire by its name and with its module, then
+  // holds the lines given, the first of them line 8.
+  const withModule = (...lines: string[]) => readerWith(["import { createRequire } from 'node:module';", "import * as nodeModule from 'node:module';", ...lines].join('\n'));
+
+  it('fails where a loader goes anywhere but a call, bound to another name, kept, passed, returned, assigned or exported, naming the line it is written on', () => {
+    const made = 'const load = createRequire(import.meta.url);';
+    expectLocations(check({
+      'scripts/bound.test.ts': withModule('const load = (require);', "export const rows = load('./rows.js');"),
+      'scripts/member.test.ts': withModule('let load = module.require;'),
+      'scripts/kept.test.ts': withModule('export const tools = { load: require };'),
+      'scripts/short.test.ts': withModule('export const tools = { require };'),
+      'scripts/passed.test.ts': withModule('export const rows = [process.argv[2]].map(require);'),
+      'scripts/returned.test.ts': withModule('export const loader = () => require;'),
+      'scripts/applied.test.ts': withModule('export const rows = require.call(null, process.argv[2]);'),
+      'scripts/made.test.ts': withModule('export const tools = { load: createRequire(import.meta.url) };'),
+      'scripts/assigned.test.ts': withModule('let load;', 'load = createRequire(import.meta.url);'),
+      'scripts/again.test.ts': withModule(made, 'export const again = load;'),
+      'scripts/exported.test.ts': withModule(made, 'export { load };'),
+    }), ['bound', 'member', 'kept', 'short', 'passed', 'returned', 'applied', 'made'].map(form => `scripts/${form}.test.ts:8`)
+      .concat(['assigned', 'again', 'exported'].map(form => `scripts/${form}.test.ts:9`)));
+  });
+
+  it('fails where createRequire, under its name or as a member, goes anywhere but a call, naming the line it is written on', () => {
+    expectLocations(check({
+      'scripts/bound.test.ts': withModule('const make = (createRequire);', 'export const load = make(import.meta.url);'),
+      'scripts/member.test.ts': withModule("const make = nodeModule['createRequire'];"),
+      'scripts/short.test.ts': withModule('export const tools = { createRequire };'),
+      'scripts/getter.test.ts': withModule('export const tools = { get createRequire() { return createRequire; } };'),
+      'scripts/field.test.ts': withModule('export class Tools { make = createRequire as typeof createRequire; }'),
+      'scripts/chosen.test.ts': withModule('export const pick = (enabled: boolean) => (enabled ? createRequire : undefined);'),
+      'scripts/nested.test.ts': withModule('const { tools: { createRequire: make } } = { tools: { createRequire } };', 'export const load = typeof make;'),
+    }), ['bound', 'member', 'short', 'getter', 'field', 'chosen', 'nested'].map(form => `scripts/${form}.test.ts:8`));
+  });
+
+  it('fails where a loader goes into the expression a class extends, and where createRequire is exported from the module it comes from, under its name or another', () => {
+    expectLocations(check({
+      'scripts/base.test.ts': withModule('const withLoader = (load: unknown) => class { loader = load; };', 'export class Reader extends withLoader(createRequire(import.meta.url)) {}'),
+      'scripts/renamed.test.ts': readerWith("export { createRequire as make } from 'node:module';"),
+      'scripts/named.test.ts': readerWith("export { createRequire } from 'node:module';"),
+    }), ['scripts/base.test.ts:9', 'scripts/renamed.test.ts:6', 'scripts/named.test.ts:6']);
+  });
+
+  it('passes on a name bound to a call of itself, on a member named require exported from another module, and on a class that implements a type named after createRequire', () => {
+    expectPassed(check({
+      'scripts/self.test.ts': readerWith('declare var value: undefined | (() => unknown);\nvar value = value?.();\nexport const held = value;'),
+      'scripts/reexport.test.ts': readerWith("export { require } from './helpers.js';"),
+      'scripts/typed.test.ts': withModule('interface Maker { make: typeof createRequire }', 'export class Tools implements Maker { make!: typeof createRequire; }'),
+      'scripts/types.test.ts': withModule("export type { createRequire as Maker } from 'node:module';", 'export { type createRequire };'),
+      'scripts/rest.test.ts': readerWith('const helpers = { createRequire: 1, other: 2 };\nexport const { ...createRequire } = helpers;\nexport const kept = createRequire;'),
+      'scripts/module.test.ts': readerWith("export const id = typeof module === 'object' ? module.id : '';\nexport const { filename, paths: [first] } = module;"),
+    }));
+  });
+
+  it('fails where a destructuring assignment takes a loader or createRequire, or gives a name one as its default', () => {
+    expectLocations(check({
+      'scripts/default.test.ts': withModule('let load: unknown;', '({ load = createRequire(import.meta.url) } = {} as { load?: unknown });'),
+      'scripts/bare.test.ts': withModule('let load: unknown;', '({ load = require } = {} as { load?: unknown });'),
+      'scripts/taken.test.ts': withModule('let load: unknown;', '({ require: load } = module);'),
+      'scripts/maker.test.ts': withModule('let make: unknown;', '({ createRequire: make } = nodeModule);'),
+      'scripts/short.test.ts': readerWith("let createRequire: unknown;\n({ createRequire } = await import('node:module'));"),
+    }), ['default', 'bare', 'taken', 'maker'].map(form => `scripts/${form}.test.ts:9`).concat('scripts/short.test.ts:7'));
+  });
+
+  it('fails where module goes anywhere but a member read by a key the source gives or a destructuring that names each member it takes', () => {
+    expectLocations(check({
+      'scripts/bound.test.ts': readerWith("const held = module;\nexport const rows = held.require('./rows.js');"),
+      'scripts/keyed.test.ts': readerWith('export const loaded = module[process.argv[2]];'),
+      'scripts/rest.test.ts': readerWith('export const { ...rest } = module;'),
+      'scripts/computed.test.ts': readerWith('export const { [process.argv[2]]: taken } = module;'),
+    }), ['bound', 'keyed', 'rest', 'computed'].map(form => `scripts/${form}.test.ts:6`));
+  });
+
+  const TYPED_LOADER = '(require as <T>(id: string) => T)<unknown>';
+
+  it('reads a loader written with type arguments of its own as the value it is: bound to a name it fails, and called with a path the source does not give it fails', () => {
+    expectLocations(check({
+      'scripts/bound.test.ts': withModule(`const load = ${TYPED_LOADER};`, "export const rows = load('./rows.js');"),
+      'scripts/computed.test.ts': withModule(`export const rows = (${TYPED_LOADER})(process.argv[2]);`),
+    }), ['scripts/bound.test.ts:8', 'scripts/computed.test.ts:8']);
+  });
+
+  it('fails where an exported declaration binds a name to a loader or takes createRequire, as where the name is exported after', () => {
+    expectLocations(check({
+      'scripts/made.test.ts': withModule('export const load = createRequire(import.meta.url);'),
+      'scripts/taken.test.ts': withModule('export const { require: load } = module;'),
+      'scripts/maker.test.ts': readerWith("export const { createRequire: make } = await import('node:module');"),
+      'scripts/nested.test.ts': readerWith("export const { tools: { createRequire } } = await import('./tools.js');"),
+    }), ['scripts/made.test.ts:8', 'scripts/taken.test.ts:8', 'scripts/maker.test.ts:6', 'scripts/nested.test.ts:6']);
+  });
+
+  it('passes on a loader a let binds, called with a string, where an assignment, a pattern or a for loop writes another value over the name on the way', () => {
+    expectPassed(check({
+      'scripts/reassigned.test.ts': withModule('let load = createRequire(import.meta.url);', 'if (process.argv[2]) load = ((id: string) => id) as typeof load;', "export const rows = load('./rows.js');"),
+      'scripts/pattern.test.ts': withModule('let load = createRequire(import.meta.url);', 'const own = (id: string) => id;', '[load] = [own as typeof load];', '({ own: load } = { own: own as typeof load });',
+        'for (load of [] as (typeof load)[]) break;', "export const rows = load('./rows.js');"),
+    }));
+  });
+
+  it('fails on a call of a loader a let binds whose path the source does not give, though the name is assigned another value on the way', () => {
+    const own = 'const own = ((id: string) => id) as unknown;';
+    expectLocations(check({
+      'scripts/reassigned.test.ts': withModule('let load = createRequire(import.meta.url);', own, 'load = own as typeof load;', 'export const rows = load(process.argv[2]);'),
+      'scripts/pattern.test.ts': withModule('let load = createRequire(import.meta.url);', own, '[load] = [own as typeof load];', 'export const rows = load(process.argv[2]);'),
+    }), ['scripts/reassigned.test.ts:11', 'scripts/pattern.test.ts:11']);
+  });
+
+  it('fails on a createRequire member the file writes as a function of its own, called with a path the source does not give or going anywhere but a call', () => {
+    const own = 'const local = { createRequire: () => (value: unknown) => String(value) };';
+    expectLocations(check({
+      'scripts/called.test.ts': readerWith(`${own}\nexport const text = local.createRequire()(process.argv[2]);`),
+      'scripts/bound.test.ts': readerWith(`${own}\nconst make = local.createRequire;\nexport const text = make()(process.argv[2]);`),
+    }), ['scripts/called.test.ts:7', 'scripts/bound.test.ts:7']);
+  });
+
+  it('passes on a loader under typeof, a member read from one, createRequire named in a type and a name bound to a function of the file\'s own', () => {
+    expectPassed(check({
+      'scripts/typeof.test.ts': withModule("export const loads = typeof require === 'function' && typeof createRequire === 'function';"),
+      'scripts/resolve.test.ts': withModule("export const where = createRequire(import.meta.url).resolve('typescript');", 'export const cached = require.cache;'),
+      'scripts/type.test.ts': withModule('export type Maker = typeof createRequire;', 'export type Module = typeof nodeModule.createRequire;'),
+      'scripts/own.test.ts': readerWith('const pick = (value: unknown) => value !== undefined;\nconst load = pick;\nexport const checked = load(process.argv[2]);'),
+    }));
+  });
+
+  it('fails on a call of a name a let or a var binds to a createRequire() call, or of require taken by destructuring module, whose path the source does not give', () => {
+    const calling = (binding: string) => withModule(binding, "const helper = './rows.js';", 'export const rows = load(helper);');
+    expectLocations(check({
+      'scripts/let.test.ts': calling('let load = createRequire(import.meta.url);'),
+      'scripts/var.test.ts': calling('var load = (createRequire(import.meta.url));'),
+      'scripts/taken.test.ts': calling("const { ['require']: load } = module;"),
+    }), ['scripts/let.test.ts:10', 'scripts/var.test.ts:10', 'scripts/taken.test.ts:10']);
+  });
+
+  it('passes on a call, with a string or a `+` of strings, of a name a let or a var binds to a createRequire() call, of require taken by destructuring module and of a loader written with type arguments of its own', () => {
+    expectPassed(check({
+      'scripts/let.test.ts': withModule('let load = createRequire(import.meta.url);', "export const rows = load('./rows.js');"),
+      'scripts/var.test.ts': withModule('var load = createRequire(import.meta.url);', "export const rows = load('./' + 'rows.js');"),
+      'scripts/taken.test.ts': withModule('const { require: load } = module;', "export const rows = load('./rows.js');"),
+      'scripts/typed.test.ts': withModule(`export const rows = (${TYPED_LOADER})('./rows.js');`),
+    }));
+  });
+
+  it('fails on a call of a loader or of what createRequire returns written inside a type assertion', () => {
+    const calling = (loader: string) => readerWith(`import { createRequire } from 'node:module';\nconst helper = './rows.js';\nexport const rows = ${loader}(helper);`);
+    expectLocations(check({
+      'scripts/bare.test.ts': calling('(require as (id: string) => unknown)'),
+      'scripts/made.test.ts': calling('(createRequire as typeof createRequire)(import.meta.url)!'),
+    }), ['scripts/bare.test.ts:8', 'scripts/made.test.ts:8']);
+  });
+
+  it('checks the module a string, or a `+` of strings, passed to each loader names, as it does for any text naming a file, and reports nothing where the call is written', () => {
     const loading = (...lines: string[]) => readerWith(["import { createRequire } from 'node:module';", ...lines].join('\n'));
     expectLocations(check({
       'scripts/bare.test.ts': loading("export const rows = require('./bare-rows.js');"),

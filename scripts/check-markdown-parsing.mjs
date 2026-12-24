@@ -18,8 +18,10 @@
 // source does not give being passed over, as are other string tests (includes, a comparison); and
 // an import() whose module the source does not give as a string, which the scope cannot follow;
 // and, for the same reason, a call of a CommonJS loader whose path the source does not give as
-// one: `require`, `module.require`, a createRequire() call or a name a `const` binds to one
-// (computedRequires), a function of the file's own named `require` being none. A
+// one: `require`, `module.require`, a createRequire() call or a name a declaration binds to one,
+// a function of the file's own named `require` being none; and a loader, or `createRequire`,
+// written anywhere but where the check follows it, as bound to another name or kept in an object
+// (loaderUses). A
 // tracked file that cannot be read or does not parse, in scope or not, fails, as in the HTML check
 // (runSourceCheck in source-scan.mjs). Patterns that name such a character by design are listed
 // below with their reasons.
@@ -38,7 +40,7 @@
 import path from 'node:path';
 import ts from 'typescript';
 import { processIo, runDirectly } from './script-support.mjs';
-import { enclosingName, lineOf, patternFindings, runSourceCheck, sourceOf, staticText, stringTests } from './source-scan.mjs';
+import { enclosingName, inType, lineOf, patternFindings, runSourceCheck, sourceOf, staticText, stringTests, unwrap } from './source-scan.mjs';
 
 // The characters a regular expression must not name as ones it matches, or finds by a lookaround
 // (a split before each heading, say), each opening a Markdown construct.
@@ -132,13 +134,6 @@ function computedLoads(source, loads) {
 // Each import() of source whose module the source does not give as a string (computedLoads).
 const computedImports = source => computedLoads(source, node => node.expression.kind === ts.SyntaxKind.ImportKeyword);
 
-// The expression inside any parentheses around it.
-function unparenthesized(node) {
-  let inner = node;
-  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
-  return inner;
-}
-
 // The member an access names: the name after a dot, or a key in brackets that the source gives
 // as a string (staticText in source-scan.mjs); null for a key it does not give, and undefined for
 // anything but an access.
@@ -154,31 +149,130 @@ function keyName(key) {
   return ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key.text : null;
 }
 
-// Each call of a CommonJS loader source makes, as the type checker of program reads its names,
-// whose path the source does not give as a string (computedLoads). A loader is the callee,
-// parentheses aside, that is `require`, a name the file does not declare, or the `require` member
-// of `module`, such a name too, or a createRequire() call: a call of a name the file takes as
-// `createRequire`, under that name or another, by an import or by destructuring an object, or of
-// a `createRequire` member of anything; or a name a `const` binds to such a call, parentheses
-// around it aside. A member is one written after a dot or as a key the source gives whole in
-// brackets (memberName), and so is the key a destructuring takes it by (keyName).
-function computedRequires(program, source) {
+// The uses source makes of the CommonJS loaders, as the type checker of program reads its names,
+// that the scope cannot follow: `computed`, each call of a loader whose path the source does not
+// give as a string (computedLoads), and `stray`, each place a loader or a maker is written other
+// than where the check follows it (followed), as { line, literal, within }. A loader, parentheses
+// and type assertions aside (unwrap), is `require`, a name the file does not declare; the
+// `require` member of `module`, such a name too, read as a member or taken by destructuring
+// `module`; a call of a maker; or a name a `const`, `let` or `var` declaration binds to such a
+// call. A maker is a name the file takes as `createRequire`, under that name or another, by an
+// import or by destructuring an object, or a `createRequire` member of anything. A member is one
+// written after a dot or as a key the source gives whole in brackets (memberName), and so is the
+// key a destructuring takes it by (keyName). What a value is cannot be decided, so the check does
+// not try: a loader, a maker or `module`, which holds a loader, bound to another name, kept in an
+// object, a class or a getter, passed, returned, assigned, taken by a destructuring assignment or
+// exported is a finding where it is written, whatever is done with it after, and a
+// `createRequire` member is a maker though the file writes it as a function of its own; a use
+// that is so by design is listed (LISTED).
+function loaderUses(program, source) {
   const checker = program.getTypeChecker();
-  const declarations = name => (checker.getSymbolAtLocation(name)?.declarations ?? []).filter(declaration => declaration.getSourceFile() === source);
+  const own = symbol => (symbol?.declarations ?? []).filter(declaration => declaration.getSourceFile() === source);
+  // The declarations in the file of the value a name is read for: for the name of a shorthand
+  // property or of an export, those of the value it stands for.
+  const declarations = name => {
+    const holder = name.parent;
+    if (ts.isShorthandPropertyAssignment(holder) && holder.name === name) return own(checker.getShorthandAssignmentValueSymbol(holder));
+    return own(ts.isExportSpecifier(holder) ? checker.getExportSpecifierLocalTargetSymbol(holder) : checker.getSymbolAtLocation(name));
+  };
   const ambient = (node, name) => ts.isIdentifier(node) && node.text === name && declarations(node).length === 0;
   const takenAs = declaration => keyName(declaration.propertyName ?? declaration.name);
-  const takesCreateRequire = name => declarations(name).some(declaration => (ts.isImportSpecifier(declaration) || (ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent)))
-    && takenAs(declaration) === 'createRequire');
-  const makesLoader = node => {
-    if (!ts.isCallExpression(node)) return false;
-    const maker = unparenthesized(node.expression);
-    return ts.isIdentifier(maker) ? takesCreateRequire(maker) : memberName(maker) === 'createRequire';
+  // Whether a declaration takes the member key of an object by destructuring it; a rest element
+  // takes an object of the members left, none of them.
+  const takes = (declaration, key) => ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent) && declaration.dotDotDotToken === undefined
+    && takenAs(declaration) === key;
+  const fromModule = declaration => {
+    const holder = declaration.parent.parent;
+    return ts.isVariableDeclaration(holder) && holder.initializer !== undefined && ambient(unwrap(holder.initializer), 'module');
   };
-  const boundToLoader = name => declarations(name).some(declaration => ts.isVariableDeclaration(declaration)
-    && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && declaration.initializer !== undefined && makesLoader(unparenthesized(declaration.initializer)));
-  const isLoader = callee => ambient(callee, 'require') || makesLoader(callee) || (ts.isIdentifier(callee) && boundToLoader(callee))
-    || (memberName(callee) === 'require' && ambient(unparenthesized(callee.expression), 'module'));
-  return computedLoads(source, node => isLoader(unparenthesized(node.expression)));
+  // Whether an expression, wrappers off, is a maker, read from the name alone or from how the
+  // file takes it, never from a value bound to it, so the reading ends.
+  const isMaker = node => (ts.isIdentifier(node)
+    ? declarations(node).some(declaration => (ts.isImportSpecifier(declaration) && takenAs(declaration) === 'createRequire') || takes(declaration, 'createRequire'))
+    : memberName(node) === 'createRequire');
+  const makerCall = node => ts.isCallExpression(node) && isMaker(unwrap(node.expression));
+  // What an expression, wrappers off, is: a `loader`, a `maker`, `module`, which holds a loader,
+  // or none of them (undefined). A name is a loader by the one value its declaration binds it to,
+  // which is not read further.
+  const roleOf = node => {
+    if (isMaker(node)) return 'maker';
+    if (makerCall(node) || ambient(node, 'require') || (memberName(node) === 'require' && ambient(unwrap(node.expression), 'module'))) return 'loader';
+    if (ambient(node, 'module')) return 'module';
+    return ts.isIdentifier(node) && declarations(node).some(declaration => (takes(declaration, 'require') && fromModule(declaration))
+      || (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && makerCall(unwrap(declaration.initializer)))) ? 'loader' : undefined;
+  };
+  // Whether a name is written as the name of something (a declaration, a member, a key a
+  // destructuring or an import takes, a label) and not as a value read.
+  const names = node => {
+    const holder = node.parent;
+    if (ts.isShorthandPropertyAssignment(holder)) return false;
+    if (ts.isExportSpecifier(holder)) return (holder.propertyName ?? holder.name) !== node;
+    return holder.name === node || holder.propertyName === node || holder.label === node;
+  };
+  // Whether an expression is what a plain assignment or a `for` loop writes over, by itself or as
+  // a place in an array or object pattern, which reads nothing; the default a pattern gives a
+  // place is a value read.
+  const writtenOver = node => {
+    const holder = node.parent;
+    if (ts.isBinaryExpression(holder)) return holder.operatorToken.kind === ts.SyntaxKind.EqualsToken && holder.left === node;
+    if (ts.isForOfStatement(holder) || ts.isForInStatement(holder)) return holder.initializer === node;
+    if (ts.isPropertyAssignment(holder)) return holder.initializer === node && writtenOver(holder);
+    if (ts.isShorthandPropertyAssignment(holder)) return holder.name === node && writtenOver(holder);
+    const inPattern = ts.isArrayLiteralExpression(holder) || ts.isObjectLiteralExpression(holder) || ts.isSpreadElement(holder) || ts.isSpreadAssignment(holder);
+    return inPattern && writtenOver(holder);
+  };
+  // Whether a destructuring declaration names, by a key the source gives, each member it takes.
+  const namesEachMember = declaration => ts.isObjectBindingPattern(declaration.name)
+    && declaration.name.elements.every(element => element.dotDotDotToken === undefined && takenAs(element) !== null);
+  // Whether a loader, a maker or `module` is written where the check follows it: as the callee of
+  // a call, under `typeof`, or as what an assignment writes over (writtenOver); a loader also as
+  // the object a member other than `call`, `apply` or `bind` is read from, and a maker's call as
+  // the value a declaration binds one name to; `module` as the object a member is read from by a
+  // key the source gives, and as what a declaration destructures, naming each member it takes.
+  const followed = (node, role) => {
+    let outer = node;
+    while (unwrap(outer.parent) !== outer.parent) outer = outer.parent;
+    const holder = outer.parent;
+    if ((ts.isCallExpression(holder) && holder.expression === outer) || ts.isTypeOfExpression(holder)) return true;
+    if (writtenOver(outer)) return true;
+    if (role === 'maker') return false;
+    const key = (ts.isPropertyAccessExpression(holder) || ts.isElementAccessExpression(holder)) && holder.expression === outer ? memberName(holder) : undefined;
+    if (key !== undefined) return key !== null && (role === 'module' || !['call', 'apply', 'bind'].includes(key));
+    if (!ts.isVariableDeclaration(holder) || holder.initializer !== outer) return false;
+    return role === 'module' ? namesEachMember(holder) : makerCall(node) && ts.isIdentifier(holder.name) && !exported(holder);
+  };
+  // Whether a variable declaration, or the one a place in a destructuring belongs to, is exported
+  // where it is written.
+  const exported = declaration => {
+    let holder = declaration;
+    while (ts.isBindingElement(holder) || ts.isObjectBindingPattern(holder) || ts.isArrayBindingPattern(holder)) holder = holder.parent;
+    const statement = ts.isVariableDeclaration(holder) ? holder.parent.parent : undefined;
+    return statement !== undefined && ts.isVariableStatement(statement) && (ts.getModifiers(statement) ?? []).some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword);
+  };
+  const stray = [];
+  const found = node => stray.push({ line: lineOf(source, node), literal: node.getText(source), within: enclosingName(node) });
+  const visit = node => {
+    // An export of a type runs nothing. A name exported from another module is no name of the
+    // file: only `createRequire`, a maker by its name there as an import of it is, goes somewhere.
+    if (ts.isExportSpecifier(node)) {
+      if (node.isTypeOnly || node.parent.parent.isTypeOnly) return;
+      if (node.parent.parent.moduleSpecifier !== undefined) {
+        if (takenAs(node) === 'createRequire') found(node);
+        return;
+      }
+    }
+    // A destructuring assignment that takes `createRequire` gives a name a maker no declaration
+    // of the name shows.
+    if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && keyName(node.name) === 'createRequire' && writtenOver(node.parent)) found(node);
+    // An exported declaration that takes a maker, or `require` from `module`, exports it.
+    if ((takes(node, 'createRequire') || (takes(node, 'require') && fromModule(node))) && exported(node)) found(node);
+    const value = (ts.isIdentifier(node) ? !names(node) : ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isCallExpression(node)) && !inType(node);
+    const role = value ? roleOf(node) : undefined;
+    if (role !== undefined && !followed(node, role)) found(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return { computed: computedLoads(source, node => roleOf(unwrap(node.expression)) === 'loader'), stray };
 }
 
 // The file of read a relative path of file names, a specifier's query and fragment left out
@@ -204,9 +298,11 @@ function resolved(file, written, read) {
 function loadFindings(program, root, file) {
   const source = sourceOf(program, root, file);
   const finding = message => ({ line, literal, within }) => ({ file, line, kind: 'computed-import', within, literal, text: `${file}:${line}: ${message}` });
+  const uses = loaderUses(program, source);
   return [
     ...computedImports(source).map(finding('an import() whose module the source does not give cannot be followed, so the module it loads is not checked; import it by a string')),
-    ...computedRequires(program, source).map(finding('a require call whose path the source does not give cannot be followed, so the module it loads is not checked; load it by a string')),
+    ...uses.computed.map(finding('a require call whose path the source does not give cannot be followed, so the module it loads is not checked; load it by a string')),
+    ...uses.stray.map(finding('require, module, createRequire or a loader it makes goes somewhere other than a call, so the modules loaded through it cannot be followed and are not checked; call the loader where it is written')),
   ];
 }
 

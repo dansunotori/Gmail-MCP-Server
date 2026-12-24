@@ -9,12 +9,18 @@ import path from 'path';
 import ts from 'typescript';
 import { checkoutPathKind } from './script-support.mjs';
 
-// The expression inside any parentheses, type assertions (`as`, `satisfies`, `<T>`) and non-null
-// assertions around it, which leave its value as it is.
-function unwrap(node) {
+// Whether node is an expression given type arguments of its own (`make<string>`), which runs as
+// the value it is; the `extends` and `implements` of a class or an interface are written the same
+// way and are none.
+const isInstantiation = node => ts.isExpressionWithTypeArguments(node) && !ts.isHeritageClause(node.parent);
+
+// The expression inside any parentheses, type assertions (`as`, `satisfies`, `<T>`), non-null
+// assertions and type arguments of its own (isInstantiation) around it, which leave its value as
+// it is.
+export function unwrap(node) {
   let inner = node;
   while (inner !== undefined && (ts.isParenthesizedExpression(inner) || ts.isAsExpression(inner) || ts.isSatisfiesExpression(inner)
-    || ts.isTypeAssertionExpression(inner) || ts.isNonNullExpression(inner))) inner = inner.expression;
+    || ts.isTypeAssertionExpression(inner) || ts.isNonNullExpression(inner) || isInstantiation(inner))) inner = inner.expression;
   return inner;
 }
 
@@ -47,15 +53,19 @@ export function enclosingName(node) {
   return '';
 }
 
-// Whether node sits in a type, which runs nothing: under a type node, the `extends` of a class
-// aside, which names the class it runs as its base.
-function inType(node) {
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
+// Whether node sits in a type, which runs nothing: under a type node, two expressions written
+// with type arguments aside, each run as the value it is while its type arguments stay types:
+// the `extends` of a class, which names the class it runs as its base, and an expression given
+// type arguments of its own (`make<string>`).
+export function inType(node) {
+  for (let child = node, parent = node.parent; parent !== undefined; child = parent, parent = parent.parent) {
     if (ts.isExpressionWithTypeArguments(parent)) {
+      if (parent.expression !== child) return true;
       const clause = parent.parent;
-      return !(ts.isHeritageClause(clause) && clause.token === ts.SyntaxKind.ExtendsKeyword && ts.isClassLike(clause.parent));
+      if (ts.isHeritageClause(clause)) return !(clause.token === ts.SyntaxKind.ExtendsKeyword && ts.isClassLike(clause.parent));
+    } else if (ts.isTypeNode(parent)) {
+      return true;
     }
-    if (ts.isTypeNode(parent)) return true;
   }
   return false;
 }
@@ -166,7 +176,8 @@ function nameOnly(node) {
 }
 
 // The kinds of expression whose type the scan reads: names, accesses, calls, and the expressions
-// that pass a value they hold on (wrappers, conditionals, binary expressions).
+// that pass a value they hold on (wrappers, conditionals, binary expressions); an expression given
+// type arguments of its own is one more wrapper, told from a heritage clause's by isInstantiation.
 const TYPED = new Set([
   ts.SyntaxKind.Identifier, ts.SyntaxKind.PropertyAccessExpression, ts.SyntaxKind.ElementAccessExpression, ts.SyntaxKind.CallExpression,
   ts.SyntaxKind.NewExpression, ts.SyntaxKind.ConditionalExpression, ts.SyntaxKind.BinaryExpression, ts.SyntaxKind.ParenthesizedExpression,
@@ -270,12 +281,13 @@ export function followedCalls(program, source, members) {
       && (owner === undefined || (ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === owner)));
   });
   // Whether node is a member's value: of one of members by its type, or typed any and spelt as one.
-  const isBuilder = node => TYPED.has(node.kind) && !inType(node)
+  const typed = node => (TYPED.has(node.kind) || isInstantiation(node)) && !inType(node);
+  const isBuilder = node => typed(node)
     && members.some(member => (member.type !== undefined ? fromLibrary(node, member.type) : fromLibrary(node, member.name, member.owner))
       || (member.spelt !== undefined && typesOf(node).some(type => (type.flags & ts.TypeFlags.Any) !== 0) && spelledName(node) === member.spelt));
   // Whether node is opaque: a value typed Function, which may be any function the source does not
   // name, a member among them.
-  const isOpaque = node => TYPED.has(node.kind) && !inType(node) && fromLibrary(node, 'Function');
+  const isOpaque = node => typed(node) && fromLibrary(node, 'Function');
   const escapes = node => isBuilder(node) || isOpaque(node);
   const found = [];
   const record = (node, at, args, leading = []) => found.push({ node, line: lineOf(source, at), args, leading, literal: node.getText(source), within: enclosingName(node) });
